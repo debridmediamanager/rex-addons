@@ -711,6 +711,19 @@ const found = await addons.call("youtube", "findSong", { title: "...", artists: 
 Installing checks that `main.js` exports each function `exports` names. What the YouTube addon
 exports, and what each function returns: [The YouTube addon's exports](youtube.md).
 
+## Collections addons
+
+An addon requiring host 0.11 can export `collections(ctx)` to curate copies of existing library
+titles. Return a complete list of named collections, each with its movies and shows in list order.
+
+```js
+[{ title: "Weekend picks", items: [{ kind: "movie", ids: { imdb: "tt0032599" } }] }]
+```
+
+Rex matches the entries by IMDb, TMDB or TVDB IDs and places them in the matching libraries.
+An unavailable list should throw so its last successful collection remains in place. Returning an
+empty collection removes the membership that addon previously supplied. No video files are necessary.
+
 ## Subtitle addons
 
 An addon can find subtitles for rex and translate them, instead of listing titles or as well.

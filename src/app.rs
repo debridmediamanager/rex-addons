@@ -56,7 +56,8 @@ static SIGN_INS: AtomicU64 = AtomicU64::new(0);
 static ANSWERS: AtomicU64 = AtomicU64::new(0);
 /// What an addon does, by what its main.js exports, each group all of its functions or none:
 /// titles to list and play, subtitles to find and fetch, and subtitles to translate.
-const GROUPS: [(&str, &[&str]); 3] = [("content", &["items", "open"]), ("subtitles", &["subtitles", "subtitle"]), ("translate", &["translate"])];
+const GROUPS: [(&str, &[&str]); 4] = [("content", &["items", "open"]), ("subtitles", &["subtitles", "subtitle"]),
+    ("translate", &["translate"]), ("collections", &["collections"])];
 
 /// The groups whole among the functions exported.
 fn provides(found: &[String]) -> Vec<String> {
@@ -475,7 +476,7 @@ impl App {
             }
         }
         if !GROUPS.iter().any(|(_, names)| has(names[0])) {
-            return Err("main.js: main.js exports none of items() and open(), subtitles() and subtitle(), or translate()".into());
+            return Err("main.js: main.js exports none of items() and open(), subtitles() and subtitle(), or translate(), or collections()".into());
         }
         if let Some(absent) = needed.iter().find(|name| !has(name)) {
             return Err(missing(absent));
@@ -715,6 +716,7 @@ impl App {
                 let pages = if run.pages > 1 { format!(", {} pages", run.pages) } else { String::new() };
                 match addon.provides("content") {
                     true => log(id, &format!("synced in {:.1} s ({what}{pages}): {items} items in rex, {held} held", started.elapsed().as_secs_f64())),
+                    false if addon.provides("collections") => log(id, &format!("updated collections for {items} titles in rex")),
                     false => log(id, "registered with rex, for subtitles only"),
                 }
             }
@@ -773,6 +775,15 @@ impl App {
         if let Some(label) = manifest.missing(&config).first() {
             return Err(format!("set {label} first"));
         }
+        let env = self.env(id, &manifest, &config, &source, storage, true);
+        let collections = || -> Result<usize, String> {
+            if !provides.iter().any(|g| g == "collections") { return Ok(0); }
+            let answer = sandbox::call(&env, "collections", &[call_ctx(&manifest, &config)], sandbox::ITEMS)?;
+            if !answer.is_array() { return Err("collections() must return a list of collections".into()); }
+            let (status, reply) = self.feed_call(id, "PUT", &format!("/rex/feed/{}/collections", source_name(id)), &json!({"collections": answer}))?;
+            if status != 200 { return Err(format!("rex refused collections ({status}): {}", reply["error"])); }
+            Ok(reply["titles"].as_u64().unwrap_or_default() as usize)
+        };
         // No titles to list: its sync only tells rex where to ask it for subtitles, on the
         // schedule and retries a sync has, so rex finds it once rex answers.
         if !provides.iter().any(|g| g == "content") {
@@ -790,9 +801,8 @@ impl App {
                 save_bookkeeping(self, addon);
             }
             self.register(id, &manifest, &provides)?;
-            return Ok((0, 0, true));
+            return Ok((collections()?, 0, true));
         }
-        let env = self.env(id, &manifest, &config, &source, storage, true);
         let mut ctx = call_ctx(&manifest, &config);
         ctx["reason"] = json!(reason);
         ctx["full"] = json!(run.full);
@@ -878,6 +888,7 @@ impl App {
         if !every {
             self.remove_titles(id, removed, &seen.ids)?;
         }
+        collections()?;
         let mut addons = self.addons.lock().unwrap();
         let addon = addons.get_mut(id).ok_or("removed")?;
         // An empty set changes nothing in rex, nor here.
@@ -896,6 +907,9 @@ impl App {
     /// and, for one that finds or translates subtitles, where rex asks it for them.
     fn register(&self, id: &str, manifest: &Manifest, provides: &[String]) -> Result<(), String> {
         let mut registration = json!({"url": self.byte_base(id)});
+        if provides.iter().any(|group| group == "collections") {
+            registration["curation"] = json!(true);
+        }
         if let Some(directories) = manifest.raw.get("directories").filter(|d| d.is_array()) {
             registration["directories"] = directories.clone();
         }

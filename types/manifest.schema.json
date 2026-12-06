@@ -56,6 +56,10 @@
       "description": "Libraries of the addon's own, in rex's directories shape, such as [{\"name\": \"youtube\", \"shows\": \"YouTube\"}]: titles whose path starts with youtube/ go to a TV library called YouTube. https://github.com/debridmediamanager/rex/blob/main/docs/feed-api.md#libraries-a-source-declares",
       "type": ["array", "null"]
     },
+    "trash": {
+      "description": "false: what the addon leaves out is deleted in rex, not kept in its trash. For titles that never come back, such as live channels that end (rex-addons 0.10).",
+      "type": ["boolean", "null"]
+    },
     "artwork": {
       "description": "The addon supplies authenticated display artwork via artwork(key, ctx).",
       "type": ["boolean", "null"]

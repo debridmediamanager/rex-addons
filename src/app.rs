@@ -899,6 +899,9 @@ impl App {
         if let Some(directories) = manifest.raw.get("directories").filter(|d| d.is_array()) {
             registration["directories"] = directories.clone();
         }
+        if manifest.raw.get("trash") == Some(&json!(false)) {
+            registration["trash"] = json!(false);
+        }
         let (search, translate) = (provides.iter().any(|g| g == "subtitles"), provides.iter().any(|g| g == "translate"));
         if search || translate {
             registration["subtitles"] = json!({"url": format!("http://{}/subtitles/{id}", net::reachable(self.listen)), "search": search, "translate": translate});
@@ -2295,6 +2298,25 @@ mod sync_tests {
         wait_idle(&app, "clips");
         assert_eq!(registered.lock().unwrap()[0]["directories"], directories);
         assert!(Manifest::parse(&json!({"id": "x", "name": "X", "version": "1.0.0", "directories": {"name": "clips"}})).is_err());
+        assert!(registered.lock().unwrap()[0].get("trash").is_none());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Live channels that end never come back: an addon of them registers with rex's `trash:
+    /// false`, so a channel it leaves out is deleted rather than kept in the trash (the IPTV addon's
+    /// lineup grew trashed rows, as production's Live Sports library held 2,115 beside 853 live).
+    #[test]
+    fn an_addon_of_channels_registers_without_the_trash() {
+        let (rex, _, registered) = stub_rex_registrations();
+        let data = std::env::temp_dir().join(format!("rex-addons-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let app = App::new(data.clone(), rex, "127.0.0.1:9".parse().unwrap(), None, None);
+        let source = "export default { items() { return [{id: 'a', path: 'live/a.m3u8'}]; }, open() {} };";
+        app.install(&json!({"id": "tv", "name": "TV", "version": "1.0.0", "trash": false}), source, None).unwrap();
+        assert!(app.start_sync("tv", true, "manual"));
+        wait_idle(&app, "tv");
+        assert_eq!(registered.lock().unwrap()[0]["trash"], json!(false));
+        assert!(Manifest::parse(&json!({"id": "x", "name": "X", "version": "1.0.0", "trash": "no"})).is_err());
         let _ = std::fs::remove_dir_all(&data);
     }
 

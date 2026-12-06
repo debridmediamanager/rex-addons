@@ -210,6 +210,11 @@ impl Manifest {
         if raw.get("directories").is_some_and(|d| !d.is_null() && !d.is_array()) {
             return Err("manifest: directories must be a list, such as [{\"name\": \"youtube\", \"shows\": \"YouTube\"}]".into());
         }
+        // rex's own `trash` (docs/feed-api.md): false deletes what the addon removes, for titles
+        // that never come back, such as live channels that end. Passed on as it is when it registers.
+        if raw.get("trash").is_some_and(|t| !t.is_null() && !t.is_boolean()) {
+            return Err("manifest: trash must be true or false".into());
+        }
         let artwork = match raw.get("artwork") {
             None | Some(Json::Null) => false,
             Some(Json::Bool(artwork)) => *artwork,

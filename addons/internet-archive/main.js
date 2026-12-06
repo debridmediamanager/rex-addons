@@ -37,6 +37,9 @@ const MAX_PICKS = 1000;
 const PICK_RULES = 4;
 // A pick archive.org failed to answer for is tried again this soon (seconds), not at the next daily sync.
 const RETRY_PICKS = 300;
+// A show's item is read again this long (seconds) after it was read, so episodes its uploader adds
+// arrive: at the daily sync, a little less than a day leaving room for a sync that ran late.
+const REREAD_SHOWS = 20 * 3600;
 
 const VIDEO = /\.(mp4|m4v|mkv|webm|ogv|mpeg|mpg|avi|mov)$/i;
 
@@ -392,11 +395,13 @@ function first(value) {
 // A picked item, from archive.org's metadata of it: what items() needs to list it as a film and
 // open() to play it (`key`, its id after `ia-`, and its file), and its videos as episodes, with
 // whether it is a show by itself; or why it is left out. Only an item to play is kept, so a pick
-// left out is looked at again each sync; a failed fetch throws.
-async function pickOf({ identifier, file: named }) {
+// left out is looked at again each sync; a failed fetch throws. A film is read once; a show again
+// each day, for the episodes added to it since, each keeping its id.
+async function pickOf({ identifier, file: named, show }) {
   const asked = named ? `${identifier}/${named}` : identifier;
   const known = storage.get(`m:${asked}`);
-  if (known?.rules === PICK_RULES) return known;
+  const now = Math.floor(Date.now() / 1000);
+  if (known?.rules === PICK_RULES && !((show || known.series) && now - (known.read ?? 0) >= REREAD_SHOWS)) return known;
   const metadata = await metadataOf(identifier);
   const about = metadata.metadata;
   if (metadata.is_dark) return { skip: "archive.org has taken it down" };
@@ -434,6 +439,7 @@ async function pickOf({ identifier, file: named }) {
   }
   const pick = {
     rules: PICK_RULES,
+    read: now,
     key: part ? `${canonical}/${file}` : canonical,
     identifier: canonical,
     file,

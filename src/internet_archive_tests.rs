@@ -860,3 +860,31 @@ fn a_pick_archive_org_fails_on_keeps_its_titles() {
     let again = rig.answer(json!({"count": 0, "picks": ["his_girl_friday", "Dragnet1951"]})).unwrap();
     assert_eq!(again["restore"].as_array().unwrap().len(), 56);
 }
+
+/// A show's item is read again a day after it was read, so an episode its uploader adds arrives;
+/// the episodes it had keep their ids and numbers. On 1.3.0 a pick, once read, was never read again.
+/// `later/KolchakTheNightStalker.json` is the same recording with a fourth episode (Firefall) the
+/// trimmed one leaves out, as the item was before its uploader added it.
+#[test]
+fn a_show_is_read_again_for_its_new_episodes() {
+    let rig = rig!("reread");
+    let config = json!({"count": 0, "picks": ["Kolchak: The Night Stalker: KolchakTheNightStalker"]});
+    let before = rig.items(config.clone());
+    assert_eq!(before.len(), 3);
+    rig.serve("KolchakTheNightStalker", Some(Served::File(fixtures().join("later/KolchakTheNightStalker.json"))));
+    // Read less than a day ago: not read again.
+    assert_eq!(rig.items(config.clone()).len(), 3);
+    assert_eq!(rig.hits("/metadata/KolchakTheNightStalker").len(), 1);
+    rig.inside("const m = storage.get('m:KolchakTheNightStalker'); storage.set('m:KolchakTheNightStalker', {...m, read: m.read - 20 * 3600}); return null;");
+    let answer = rig.answer(config).unwrap();
+    let after = answer["items"].as_array().unwrap();
+    assert_eq!(rig.hits("/metadata/KolchakTheNightStalker").len(), 2);
+    assert_eq!(after.len(), 4);
+    for item in &before {
+        assert_eq!(placement(by_id(after, item["id"].as_str().unwrap())), placement(item));
+    }
+    let firefall = by_id(after, "ia-KolchakTheNightStalker/Firefall/avi/KOLCHAK_DISC2/KOLCHAK_DISC2.Title5.avi");
+    assert_eq!(placement(firefall), ("Kolchak: The Night Stalker".into(), 1, 4));
+    // New, not asked for again: nothing to bring back.
+    assert_eq!(answer["restore"], json!([]));
+}

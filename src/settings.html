@@ -209,6 +209,10 @@ async function settings(id, into, done) {
   );
 }
 
+// The repository offering a newer version of each addon: its own, or for a bundled copy (or one
+// whose repository moved) any that offers it, as the API's repository listing says.
+let offers = {};
+
 function card(addon) {
   const id = addon.id;
   if (!bodies.has(id)) bodies.set(id, $("div"));
@@ -246,13 +250,19 @@ function card(addon) {
     ),
     $("div", { class: "message" }, state),
     warnings,
-    addon.update_available && addon.repo ? $("div", { class: "row actions" },
-      $("span", {}, "A new version is available."),
+    offers[id] ? $("div", { class: "row actions" },
+      $("span", {}, `Version ${offers[id].version} is available.`),
       act("Update", async () => {
-        if (addon.update_hosts && !confirm(`The new version can reach: ${addon.update_hosts.join(", ")}. Update?`)) return;
-        await api("POST", "addons", { repo: addon.repo, addon: id });
+        const hosts = offers[id].hosts || [];
+        const wider = hosts.filter((host) => !(offers[id].installed_hosts || []).includes(host));
+        if (wider.length && !confirm(`The new version can also reach: ${wider.join(", ")}. Update?`)) return;
+        await api("POST", "addons", { repo: offers[id].repo, addon: id });
         watch();
       }, true)) : null,
+    // rex kept its titles rather than lose more than half: the person may mean it.
+    addon.error_kind === "would_remove" ? $("div", { class: "row actions" },
+      $("span", {}, "If you meant to remove them:"),
+      act("Sync and remove them", async () => { await api("POST", `addons/${encodeURIComponent(id)}/sync`, { force: true }); watch(); }, true)) : null,
     note,
     body,
   );
@@ -271,8 +281,20 @@ async function load() {
     `rex-addons ${status.version} · rex `,
     status.rex.reachable ? $("span", { class: "good" }, "reachable") : $("span", { class: "bad" }, `not reachable at ${status.rex.url}`),
   );
+  try {
+    const repos = await api("GET", "repos");
+    offers = {};
+    for (const repo of repos) for (const offered of repo.addons || []) {
+      const installed = status.addons.find((addon) => addon.id === offered.id);
+      if (!offered.update_available || !offered.compatible || !installed) continue;
+      // Its own repository first.
+      if (!offers[offered.id] || repo.id === installed.repo) offers[offered.id] = { ...offered, repo: repo.id };
+    }
+  } catch {
+    offers = {};
+  }
   // Redrawn only when something changed, so a half-typed setting is kept.
-  const now = JSON.stringify(status.addons);
+  const now = JSON.stringify([status.addons, offers]);
   if (now !== shown) {
     shown = now;
     const list = document.getElementById("addons");

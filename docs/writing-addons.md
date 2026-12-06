@@ -60,8 +60,8 @@ repository's list. rex-addons 0.1 doesn't know the field.
 | `0.6` | `storage.keys`, `TextEncoder`, `TextDecoder`, `crypto`, `md5` and bytes in `hash` and `hmac`, `ctx.host`, `ctx.addon`, `ctx.reason`, `RETRY_AFTER` | Not checked: it installs, and fails where it uses them on an older rex-addons (`RETRY_AFTER` is just an error there, tried again in 5 minutes) |
 | `0.7` | `host` settings | Installing refuses it |
 | `0.8` | `items()` in pages and with changes only: `{items, next}`, `{partial, items, removed}`, `ctx.cursor`, `ctx.full`, `ctx.last_sync` ([a large library](#a-large-library)) | Not checked at install, as a return value can't be: the sync fails, here with `items() returned {items: [...]}, which needs "host": "0.8" in the manifest`, on an older rex-addons with `items() must return a list` |
-| `0.10` | In an `{items}` answer: `warnings`, `restore` and `sync_again_in` ([what an answer can say](#what-an-answer-can-say)) | Not checked: an older rex-addons from 0.8 on ignores them |
 | `0.9` | Nothing: it removes Spotify pairing (`"sign_in": {"kind": "spotify"}`), the `spotify` global and `--device-name`'s use. Spotify signs in [with a code](#signing-in-with-a-code) and is read with `fetch` ([Listing a Spotify library](spotify.md)) | An addon of `"kind": "spotify"` is [an older sign-in kind](#an-older-sign-in-kind) |
+| `0.10` | In an `{items}` answer: `warnings`, `restore` and `sync_again_in` ([what an answer can say](#what-an-answer-can-say)) | Not checked: an older rex-addons from 0.8 on ignores them |
 
 A setting's `help` needs no `host`: an older rex-addons doesn't show it.
 

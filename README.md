@@ -30,7 +30,7 @@ it again updates it with your settings kept.
 
 | Addon | What it brings |
 |---|---|
-| Internet Archive | Public domain feature films from archive.org: silents, classics, noir, B-movies. No setup, and it comes with the app. You can add films of your own |
+| Internet Archive | Public domain feature films from archive.org: silents, classics, noir, B-movies. No setup, and it comes with the app. You can add films and shows of your own, such as classic TV and wrestling |
 
 ### Internet Archive's settings
 
@@ -38,8 +38,8 @@ it again updates it with your settings kept.
   films it brings, 100 unless you change it. They are films from archive.org's Feature Films
   collection marked public domain and dated 1890 to 1977, with anything sexual or sold as
   exploitation left out. 0 brings only your own films.
-- **Your own films**: films you pick on archive.org, brought as well. Paste each film's link, one
-  per line (commas work too): the address of its page, such as
+- **Your own films and shows**: films and shows you pick on archive.org, brought as well. Paste
+  each one's link, one per line (commas work too): the address of its page, such as
   `https://archive.org/details/his_girl_friday`, or just its identifier (`his_girl_friday`). A
   download link to one video of an item (`https://archive.org/download/<item>/<file>.mp4`) brings
   that video. Saving starts a sync, and they show in Plex once it ends: on a new install the first
@@ -53,6 +53,53 @@ addon's last sync. When archive.org doesn't answer for one, it is tried again fi
 A film you deleted in a Plex app comes back when you take it out of your list, save, put it back
 and save again. With 0 most downloaded films and none of your own that can play, the sync fails
 saying so, and the films from before stay.
+
+#### Shows
+
+An item you pick is a show when its videos are episodes, and each of its videos then goes to your
+TV library as an episode, under the show's name:
+
+- **Numbered**: names like `Dragnet (1951) - S01E01 - The Human Bomb.mp4` (also `1x01`,
+  `Episode 12`, `Ep 314`) put each on its season and number, titled with what follows the number.
+  So `https://archive.org/details/Dragnet1951` brings Dragnet (1951) in eight seasons.
+- **Dated**, as most TV wrestling on archive.org is: names like `WCW.Pro.Wrestling.01.06.96.mp4`,
+  `1997-01-06.mp4` or `SEP. 04, 1995.mp4` make a season of each year, each episode numbered by its
+  month and day (January 6 is episode 106, December 29 episode 1229) and titled with its air date.
+  A broadcast keeps its number whatever else you add. A date like `01.06.96` is month first, unless
+  one of the item's dates can only be day first (`23-10-21`).
+- **One episode an item**, such as `https://archive.org/details/superstars11087` (WWF Superstars
+  1-10-1987): an item of one video whose title or file name numbers or dates it is that episode of
+  the show its title names without the date. It joins the other episodes of that show, from any
+  item: items of one show are one show in Plex when they give it the same name (capitals, spaces
+  and punctuation aside).
+- An item that holds several shows, each named in its files (`1999-01-04 WWF RAW is WAR.mp4`,
+  `1999-01-03 Sunday Night HeAT.mp4`), is each of those shows. A file whose name no other file
+  shares, such as a pay-per-view, goes on the item's biggest show.
+- A broadcast in two files (`...(1).mp4`, `...(2).mp4`) is one episode in two parts, played one
+  after the other.
+
+The show's name is what the files say, in the item title's spelling when it is the same name, else
+the item's title without its years and dates. To give a show your own name, to put items in one show
+whose names differ, or to make a show of an item that isn't numbered (four videos of Prime Time
+Wrestling called `01` to `04`, which would otherwise play as one film), start the line with the
+name and a colon:
+
+```
+WWF Superstars: https://archive.org/details/superstars11087
+WWF Superstars: https://archive.org/details/wwf-superstars-january-5-1997
+Prime Time Wrestling: https://archive.org/details/Prime-Time-Wrestling-Sept-1989
+```
+
+Every link on that line, separated by spaces, goes to that show (commas would split the line). Videos with no number or date are numbered 1, 2, 3 in
+the order you list the items and, within an item, of their file names: as season 1 in a show with
+none numbered, else in its Specials (season 0). archive.org doesn't say which show an item is in TMDB or
+IMDb, so Plex shows these with archive.org's names and pictures; to have Plex name them, use
+**Fix Match** on the show in a Plex app.
+
+A pick that was one film before version 1.3.0 becomes its episodes at the first sync after the
+update: the episodes come into your TV library, and the film goes to the movie library's trash,
+shown as unavailable until you empty the trash in a Plex app. A single broadcast that was a film
+keeps its place in Plex and moves to its show.
 
 On a computer, rex-addons' own [settings page](docs/api.md#the-settings-page-get-) at
 `http://127.0.0.1:32410/` edits these too.

@@ -2,12 +2,12 @@
   "$schema": "../../types/manifest.schema.json",
   "id": "internet-archive",
   "name": "Internet Archive",
-  "version": "1.2.0",
-  "description": "Public domain feature films from archive.org: classics, silents, noir and B-movies, streamed straight from the Internet Archive. Add films of your own by their archive.org links.",
+  "version": "1.3.0",
+  "description": "Public domain feature films from archive.org: classics, silents, noir and B-movies, streamed straight from the Internet Archive. Add films and shows of your own by their archive.org links: a show's episodes go to your TV library.",
   "hosts": ["archive.org", "*.archive.org"],
   "config": [
     {"key": "count", "label": "Most downloaded films to include (0 = only your own)", "type": "number", "default": 100},
-    {"key": "picks", "label": "Your own films", "type": "list", "default": [], "help": "Paste archive.org links or identifiers. Saving starts a sync; they show in Plex when it ends (the first one can take about 10 minutes)"}
+    {"key": "picks", "label": "Your own films and shows", "type": "list", "default": [], "help": "Paste archive.org links or identifiers. Items of numbered or dated episodes become shows by themselves; to make one a show, or put several in one show, start its line with the show's name and a colon, as in WWF Superstars: https://archive.org/details/superstars11087. Saving starts a sync; they show in Plex when it ends (the first one can take about 10 minutes)"}
   ],
   "refresh_minutes": 1440,
   "host": "0.8"

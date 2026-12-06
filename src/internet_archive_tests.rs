@@ -377,3 +377,262 @@ fn a_pick_taken_out_is_forgotten() {
     rig.items(json!({"count": 0, "picks": ["his_girl_friday"]}));
     assert!(rig.inside("return storage.get('m:NightOfTheLivingDeadTrailer') ?? null;").is_null());
 }
+
+// Shows. Recorded from archive.org on 2026-12-06 as well, scrubbed the same way: Dragnet1951 (56
+// episodes named `Dragnet/Season 1/Dragnet (1951) - S01E01 - The Human Bomb.mp4`, the item a
+// person picked and saw one episode of), wrestling as archive.org has it -- whole years of weekly
+// shows named by air date in several orders (wcw.-pro.-wrestling.-complete_202406 `01.06.96`,
+// nwa.-wcw-.worldwide_complete `1990.01.06` with an episode in two files, WAR-1997 `1997-01-06`
+// with no show name at all, sep.-1995 `SEP. 04, 1995`, wwf-1999-complete-collection with six
+// shows in one item), a season of S01E01 files (wwf-superstars-s1, in two spellings), AVIs
+// archive.org made MP4s of (hulk-hogans-...), single broadcasts per item (superstars11087,
+// wwf-superstars-january-5-1997, 1986-01-04-e-330-mid-south-wrestling, ...) and an item of four
+// unnumbered files (Prime-Time-Wrestling-Sept-1989).
+
+fn by_id<'a>(items: &'a [Json], id: &str) -> &'a Json {
+    items.iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {:#?}", ids(items)))
+}
+
+fn placement(item: &Json) -> (String, i64, i64) {
+    (item["name"].as_str().unwrap().to_string(), item["season"].as_i64().unwrap(), item["episode"].as_i64().unwrap())
+}
+
+/// The item a person picked and saw one episode of: each of its 56 videos is an episode of
+/// Dragnet (1951), on the season and number its name gives, titled after it.
+#[test]
+fn an_item_of_numbered_episodes_is_a_show() {
+    let rig = rig!("dragnet");
+    let answer = rig.answer(json!({"count": 0, "picks": ["https://archive.org/details/Dragnet1951"]})).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 56, "{:#?}", ids(items));
+    assert!(items.iter().all(|item| item["kind"] == "episode" && item["name"] == "Dragnet (1951)"), "{items:#?}");
+    let first = by_id(items, "ia-Dragnet1951/Dragnet/Season 1/Dragnet (1951) - S01E01 - The Human Bomb.mp4");
+    assert_eq!(placement(first), ("Dragnet (1951)".into(), 1, 1));
+    assert_eq!(first["path"], "internet-archive/Dragnet1951/Dragnet/Season 1/Dragnet (1951) - S01E01 - The Human Bomb.mp4");
+    assert_eq!(first["release"], "internet-archive/Dragnet1951");
+    assert_eq!(first["display"]["title"], "The Human Bomb");
+    assert_eq!(first["display"]["show"]["title"], "Dragnet (1951)");
+    assert_eq!(first["display"]["show"]["poster"], format!("{}/services/img/Dragnet1951", rig.base));
+    assert!(first["display"]["show"]["summary"].as_str().unwrap().starts_with("All the episodes of the original Dragnet"), "{first}");
+    assert!(first["display"]["thumb"].as_str().unwrap().starts_with(&format!("{}/download/Dragnet1951/Dragnet1951.thumbs/Dragnet/Season%201/", rig.base)), "{first}");
+    assert!(first.get("ids").is_none() && first.get("part").is_none(), "{first}");
+    // Numbers as the files give them, gaps and all.
+    let last = by_id(items, "ia-Dragnet1951/Dragnet/Season 8/Dragnet (1951) - S08E04 - The Big Oskar.mp4");
+    assert_eq!(placement(last), ("Dragnet (1951)".into(), 8, 4));
+    let mut spots: Vec<_> = items.iter().map(|item| (item["season"].as_i64().unwrap(), item["episode"].as_i64().unwrap())).collect();
+    spots.sort();
+    spots.dedup();
+    assert_eq!(spots.len(), 56);
+    // Each a new title, asked back from a Plex deletion; plays from its own folder.
+    assert_eq!(answer["restore"].as_array().unwrap().len(), 56);
+    assert_eq!(
+        rig.open("ia-Dragnet1951/Dragnet/Season 1/Dragnet (1951) - S01E01 - The Human Bomb.mp4").unwrap()["url"],
+        format!("{}/download/Dragnet1951/Dragnet/Season%201/Dragnet%20(1951)%20-%20S01E01%20-%20The%20Human%20Bomb.mp4", rig.base)
+    );
+    assert!(rig.logged().iter().any(|line| line.ends_with("56 episodes of 1 shows picked")), "{:#?}", rig.logged());
+}
+
+/// A person who picked Dragnet on 1.2.0 has it kept as one film: the new rules look at it again.
+#[test]
+fn a_show_kept_as_a_film_by_an_older_version_becomes_its_episodes() {
+    let rig = rig!("upgrade");
+    rig.inside(
+        "storage.set('m:Dragnet1951', {rules: 2, key: 'Dragnet1951', identifier: 'Dragnet1951', file: 'Dragnet/Season 7/Dragnet (1951) - S07E28 - The Big War.mp4', title: 'Dragnet ( 1951)', year: '1951'}); \
+         storage.set('brought', ['Dragnet1951']); storage.set('listed', ['Dragnet1951']); return null;",
+    );
+    let answer = rig.answer(json!({"count": 0, "picks": ["Dragnet1951"]})).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 56);
+    assert!(!ids(items).contains(&"ia-Dragnet1951"));
+    assert_eq!(rig.hits("/metadata/Dragnet1951").len(), 1);
+}
+
+/// Weekly wrestling as archive.org has it: a season per year, numbered by month and day so a
+/// broadcast keeps its number whatever else is picked, titled by its air date.
+#[test]
+fn dated_broadcasts_are_a_season_per_year() {
+    let rig = rig!("dated");
+    let items = rig.items(json!({"count": 0, "picks": [
+        "https://archive.org/details/wcw.-pro.-wrestling.-complete_202406",
+        "https://archive.org/details/nwa.-wcw-.worldwide_complete",
+        "https://archive.org/details/WAR-1997",
+        "https://archive.org/details/sep.-1995",
+    ]}));
+    assert_eq!(items.len(), 51 + 31 + 50 + 4);
+    let wcw = by_id(&items, "ia-wcw.-pro.-wrestling.-complete_202406/WCW.Pro.Wrestling.01.06.96.mp4");
+    assert_eq!(placement(wcw), ("WCW Pro Wrestling".into(), 1996, 106));
+    assert_eq!((&wcw["display"]["title"], &wcw["display"]["date"]), (&json!("January 6, 1996"), &json!("1996-01-06")));
+    assert_eq!(placement(by_id(&items, "ia-wcw.-pro.-wrestling.-complete_202406/WCW.Pro.Wrestling.12.29.96.mp4")), ("WCW Pro Wrestling".into(), 1996, 1229));
+    // An M4V original plays the MP4 archive.org made of it.
+    let nwa = by_id(&items, "ia-nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.mp4");
+    assert_eq!(placement(nwa), ("NWA Worldwide".into(), 1990, 127));
+    // A broadcast in two files is one episode in two parts.
+    let halves: Vec<_> = ["1990.07.28.NWA.Worldwide(1).mp4", "1990.07.28.NWA.Worldwide(2).mp4"]
+        .iter()
+        .map(|file| by_id(&items, &format!("ia-nwa.-wcw-.worldwide_complete/{file}")))
+        .collect();
+    assert_eq!(halves.iter().map(|item| (placement(item), item["part"].as_i64().unwrap())).collect::<Vec<_>>(), [
+        (("NWA Worldwide".into(), 1990, 728), 1),
+        (("NWA Worldwide".into(), 1990, 728), 2)
+    ]);
+    assert!(nwa.get("part").is_none());
+    // Files named only by their date: the show is the item's title without its year.
+    assert_eq!(placement(by_id(&items, "ia-WAR-1997/1997-01-06.mp4")), ("WAR".into(), 1997, 106));
+    assert_eq!(placement(by_id(&items, "ia-sep.-1995/SEP. 04, 1995.mp4")), ("WCW Monday Nitro Chasing That W".into(), 1995, 904));
+}
+
+/// A year of six shows in one item is six shows.
+#[test]
+fn an_item_of_several_shows_is_each_of_them() {
+    let rig = rig!("mixed");
+    let items = rig.items(json!({"count": 0, "picks": ["wwf-1999-complete-collection"]}));
+    assert_eq!(items.len(), 240);
+    let mut shows: Vec<_> = items.iter().map(|item| item["name"].as_str().unwrap()).collect();
+    shows.sort();
+    shows.dedup();
+    assert_eq!(shows, ["Sunday Night HeAT", "WWF Metal", "WWF RAW is WAR", "WWF Shotgun Saturday Night", "WWF Smackdown", "WWF Superstars"]);
+    assert_eq!(placement(by_id(&items, "ia-wwf-1999-complete-collection/1999-01-04 WWF RAW is WAR.mp4")), ("WWF RAW is WAR".into(), 1999, 104));
+    // A pay-per-view, the only one of its name, goes on the item's biggest show.
+    assert_eq!(placement(by_id(&items, "ia-wwf-1999-complete-collection/1999-01-24 Royal Rumble.mp4")).0, "WWF RAW is WAR");
+}
+
+/// Items of one show join it by its name, whatever each item holds: a season of S01E01 files in
+/// two spellings, and broadcasts one per item, dated in their titles.
+#[test]
+fn single_broadcasts_join_their_show() {
+    let rig = rig!("join");
+    let answer = rig.answer(json!({"count": 0, "picks": [
+        "https://archive.org/details/wwf-superstars-s1",
+        "https://archive.org/details/superstars11087",
+        "https://archive.org/details/wwf-superstars-january-5-1997",
+        "https://archive.org/details/1986-01-04-e-330-mid-south-wrestling",
+        "https://archive.org/details/nwa-georgia-championship-wrestling-february-28th-1982",
+        "https://archive.org/details/world-class-championship-wrestling-january-9-1987-most",
+    ]}))
+    .unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 17 + 5);
+    assert_eq!(placement(by_id(items, "ia-wwf-superstars-s1/Wwf Superstars - S01e06 - Wwf Superstars Of Wrestling 6.mp4")), ("WWF Superstars".into(), 1, 6));
+    // A single broadcast keeps its item's id, as a film did, and its item's description.
+    let one = by_id(items, "ia-superstars11087");
+    assert_eq!(placement(one), ("WWF Superstars".into(), 1987, 110));
+    assert_eq!(one["path"], "internet-archive/superstars11087/superstars11087.mp4");
+    assert_eq!((&one["display"]["title"], &one["display"]["date"]), (&json!("January 10, 1987"), &json!("1987-01-10")));
+    assert!(one["display"]["summary"].as_str().unwrap().starts_with("Junkyard Dog"), "{one}");
+    assert_eq!(one["display"]["show"]["poster"], format!("{}/services/img/wwf-superstars-s1", rig.base));
+    assert_eq!(placement(by_id(items, "ia-wwf-superstars-january-5-1997")), ("WWF Superstars".into(), 1997, 105));
+    assert_eq!(placement(by_id(items, "ia-1986-01-04-e-330-mid-south-wrestling")), ("Mid South Wrestling".into(), 1986, 104));
+    assert_eq!(placement(by_id(items, "ia-nwa-georgia-championship-wrestling-february-28th-1982")), ("NWA Georgia Championship Wrestling".into(), 1982, 228));
+    assert_eq!(placement(by_id(items, "ia-world-class-championship-wrestling-january-9-1987-most")), ("World Class Championship Wrestling".into(), 1987, 109));
+    assert_eq!(rig.open("ia-superstars11087").unwrap()["url"], format!("{}/download/superstars11087/Superstars%201-10-87.mp4", rig.base));
+}
+
+/// AVIs archive.org made MP4s of play the MP4; files numbered and nothing else are titled by number.
+#[test]
+fn an_episode_plays_the_mp4_archive_org_made_of_it() {
+    let rig = rig!("avi");
+    let items = rig.items(json!({"count": 0, "picks": ["hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405"]}));
+    assert_eq!(items.len(), 8);
+    let third = by_id(&items, "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E03.mp4");
+    // The item title's spelling of the show its files name.
+    assert_eq!(placement(third), ("Hulk Hogan's Celebrity Championship Wrestling".into(), 1, 3));
+    assert_eq!(third["display"]["title"], "Episode 3");
+}
+
+/// A name before the link makes any pick a show, and puts picks in it: unnumbered files are
+/// numbered in their order, and in a show of numbered ones go to Specials.
+#[test]
+fn a_name_before_a_link_makes_it_a_show() {
+    let rig = rig!("named");
+    // Without one, four unnumbered videos are one film, as before.
+    let film = rig.items(json!({"count": 0, "picks": ["https://archive.org/details/Prime-Time-Wrestling-Sept-1989"]}));
+    assert_eq!(ids(&film), ["ia-Prime-Time-Wrestling-Sept-1989"]);
+    assert!(film[0].get("kind").is_none());
+    let items = rig.items(json!({"count": 0, "picks": [
+        "Prime Time Wrestling: https://archive.org/details/Prime-Time-Wrestling-Sept-1989",
+        "https://archive.org/details/Dragnet1951",
+        "Dragnet (1951): NightOfTheLivingDeadTrailer",
+        // Another name for an item that is a show: the name given wins.
+        "Superstars of Wrestling: superstars11087",
+    ]}));
+    let prime: Vec<_> = items.iter().filter(|item| item["name"] == "Prime Time Wrestling").collect();
+    assert_eq!(
+        prime.iter().map(|item| (item["id"].as_str().unwrap(), item["season"].as_i64().unwrap(), item["episode"].as_i64().unwrap())).collect::<Vec<_>>(),
+        [
+            ("ia-Prime-Time-Wrestling-Sept-1989/01 Prime Time Wrestling Sept 1989.mp4", 1, 1),
+            ("ia-Prime-Time-Wrestling-Sept-1989/02 Prime Time Wrestling Sept 1989.mp4", 1, 2),
+            ("ia-Prime-Time-Wrestling-Sept-1989/03 Prime Time Wrestling Sept 1989.mp4", 1, 3),
+            ("ia-Prime-Time-Wrestling-Sept-1989/04 Prime Time Wrestling Sept 1989.mp4", 1, 4),
+        ]
+    );
+    let special = by_id(&items, "ia-NightOfTheLivingDeadTrailer");
+    assert_eq!(placement(special), ("Dragnet (1951)".into(), 0, 1));
+    assert_eq!(special["display"]["title"], "Night of the living dead Trailer");
+    assert_eq!(placement(by_id(&items, "ia-superstars11087")), ("Superstars of Wrestling".into(), 1987, 110));
+    assert_eq!(items.len(), 4 + 56 + 1 + 1);
+}
+
+/// A download link to one episode of a show is that episode, on its show.
+#[test]
+fn a_download_link_picks_one_episode() {
+    let rig = rig!("episode");
+    let items = rig.items(json!({"count": 0, "picks": [
+        "https://archive.org/download/Dragnet1951/Dragnet%2FSeason%202%2FDragnet%20(1951)%20-%20S02E07%20-%20The%20Big%20.22%20Rifle%20for%20Christmas.mp4",
+        // The AVI's MP4 by its own link, and the AVI: one episode.
+        "https://archive.org/download/hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk%20Hogans%20Celebrity%20Championship%20Wrestling%20S01E02.avi",
+    ]}));
+    assert_eq!(
+        ids(&items),
+        [
+            "ia-Dragnet1951/Dragnet/Season 2/Dragnet (1951) - S02E07 - The Big .22 Rifle for Christmas.mp4",
+            "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4",
+        ]
+    );
+    assert_eq!(placement(&items[0]), ("Dragnet (1951)".into(), 2, 7));
+    assert_eq!(items[0]["display"]["title"], "The Big .22 Rifle for Christmas");
+}
+
+#[test]
+fn names_say_what_an_episode_is() {
+    let rig = rig!("names");
+    let read = |name: &str, day_first: bool| rig.inside(&format!("return numbering({}, {day_first});", json!(name)));
+    // From archive.org titles and file names.
+    for (name, day_first, season, episode, show, title) in [
+        ("AEW Saturday Night Dynamite 23-10-21", true, 2021, 1023, "AEW Saturday Night Dynamite", "October 23, 2021"),
+        ("Mat Men Ep. 260 - Lack of Superstars is hurting WWE", false, 1, 260, "Mat Men", "Lack of Superstars is hurting WWE"),
+        ("The Wrestling Kennection - Episode #86", false, 1, 86, "The Wrestling Kennection", "Episode 86"),
+        ("Monday_Night_Raw_2002_01_14_HD", false, 2002, 114, "Monday Night Raw", "January 14, 2002"),
+        ("MSW.1981.12.03 Mid South Wrestling EP 117_original", false, 1981, 1203, "MSW Mid South Wrestling", "December 3, 1981"),
+        ("Full House S01E01 Pilot", false, 1, 1, "Full House", "Pilot"),
+    ] {
+        let found = read(name, day_first);
+        assert_eq!((&found["season"], &found["episode"], &found["show"], &found["title"]), (&json!(season), &json!(episode), &json!(show), &json!(title)), "{name}: {found}");
+    }
+    for name in ["NightOfTheLivingDead_1080p", "WWF Royal Rumble 1999 CD 1", "Plan 9 from Outer Space", "Prime Time Wrestling - Sept 1989"] {
+        assert_eq!(read(name, false)["numbered"], false, "{name}");
+    }
+    // A name before a colon names the show; a link's own colon does not.
+    let answer = rig.inside("return picksOf(['WWF Superstars: https://archive.org/details/superstars11087 wwf-superstars-s1', 'https://archive.org/details/Dragnet1951\\nPrime Time Wrestling : Prime-Time-Wrestling-Sept-1989', 'NWA/WCW Worldwide: nwa.-wcw-.worldwide_complete']);");
+    assert_eq!(
+        answer["picks"],
+        json!([
+            {"identifier": "superstars11087", "show": "WWF Superstars"},
+            {"identifier": "wwf-superstars-s1", "show": "WWF Superstars"},
+            {"identifier": "Dragnet1951"},
+            {"identifier": "Prime-Time-Wrestling-Sept-1989", "show": "Prime Time Wrestling"},
+            {"identifier": "nwa.-wcw-.worldwide_complete", "show": "NWA/WCW Worldwide"},
+        ])
+    );
+}
+
+/// Episodes' probes are kept from one sync to the next, and forgotten with their show.
+#[test]
+fn episodes_are_remembered_with_their_show() {
+    let rig = rig!("keep");
+    rig.items(json!({"count": 0, "picks": ["sep.-1995"]}));
+    rig.inside("storage.set('p:sep.-1995/SEP. 04, 1995.mp4', {format: {}}); return null;");
+    rig.items(json!({"count": 0, "picks": ["sep.-1995"]}));
+    assert!(rig.inside("return storage.get('p:sep.-1995/SEP. 04, 1995.mp4') ?? null;").is_object());
+    rig.items(json!({"count": 0, "picks": ["his_girl_friday"]}));
+    assert!(rig.inside("return storage.get('p:sep.-1995/SEP. 04, 1995.mp4') ?? null;").is_null());
+}

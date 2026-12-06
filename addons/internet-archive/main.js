@@ -7,9 +7,18 @@
 // copyright by being published without a notice or never renewed. Anything sexual or sold as
 // exploitation is left out, so the default list is fine for anyone.
 //
-// The person may also pick films of their own: archive.org links or identifiers, synced as well as
-// the most downloaded ones (or alone, with count 0). They chose them, so nothing above is asked of
-// them, the adult filter neither: each must only exist, be a movies item, and have a video to play.
+// The person may also pick films and shows of their own: archive.org links or identifiers, synced
+// as well as the most downloaded ones (or alone, with count 0). They chose them, so nothing above is
+// asked of them, the adult filter neither: each must only exist, be a movies item, and have a video
+// to play.
+//
+// A pick is a show when archive.org's item is one: several videos numbered as episodes (S01E02,
+// 1x02, Episode 12) or dated as broadcasts (1990.01.06, 01.06.96, January 6, 1996), or one video
+// whose item title or file name numbers or dates it. This addon reads those numbers off its own
+// source's names, as only a source may: rex is told each episode's show, season and number. The
+// person can also make any pick a show, and put picks in one show, by writing a show's name before
+// the link (`WWF Superstars: <link>`). Episodes with the same show name are one show in rex, so a
+// single-episode item joins the show of the same name from another item.
 
 const SEARCH = "https://archive.org/advancedsearch.php";
 // The most downloaded list leaves out a subject or a title with one of these words.
@@ -25,7 +34,7 @@ const QUERY = [
 ].join(" AND ");
 const MAX_PICKS = 1000;
 // What a pick is kept as in storage: raised when what decides a pick changes, so each is looked at again.
-const PICK_RULES = 2;
+const PICK_RULES = 3;
 // A pick archive.org failed to answer for is tried again this soon (seconds), not at the next daily sync.
 const RETRY_PICKS = 300;
 
@@ -39,13 +48,9 @@ function seconds(length) {
 
 const playable = (file) => VIDEO.test(file.name) && !/\.(ia|thumbs)\b/i.test(file.name);
 
-// The file an item plays from: its best MP4 (what every Plex app plays as it is), else another
-// container. An item of several videos is a feature only when its best one is an hour or more;
-// otherwise it is shorts or episodes under one title, and it is left out of the list. A film the
-// person picked plays its best video even then.
-function choose(files, picked = false) {
-  const videos = files.filter(playable);
-  const originals = videos.filter((file) => file.source === "original").length;
+// The video of several that plays: an MP4 (what every Plex app plays as it is), else another
+// container, then the tallest, then the largest.
+function best(videos) {
   const rank = (file) => [
     /\.mp4$/i.test(file.name) ? 3 : /\.(mkv|webm|m4v)$/i.test(file.name) ? 2 : /\.ogv$/i.test(file.name) ? 1 : 0,
     Number(file.height) || 0,
@@ -56,10 +61,227 @@ function choose(files, picked = false) {
     for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i] ? a : b;
     return a;
   };
-  const best = videos.reduce((kept, file) => (kept ? better(kept, file) : file), null);
-  if (!best) return { skip: "no video file" };
-  if (!picked && (originals > 10 || (originals > 1 && seconds(best.length) < 3600))) return { skip: `${originals} videos, not one film` };
-  return { file: best.name };
+  return videos.reduce((kept, file) => (kept ? better(kept, file) : file), null);
+}
+
+// The file an item plays from as a film: its best video. An item of several videos is a feature
+// only when its best one is an hour or more; otherwise it is shorts or episodes under one title, and
+// it is left out of the list. A film the person picked plays its best video even then.
+function choose(files, picked = false) {
+  const videos = files.filter(playable);
+  const originals = videos.filter((file) => file.source === "original").length;
+  const chosen = best(videos);
+  if (!chosen) return { skip: "no video file" };
+  if (!picked && (originals > 10 || (originals > 1 && seconds(chosen.length) < 3600))) return { skip: `${originals} videos, not one film` };
+  return { file: chosen.name };
+}
+
+// ---- Shows: what archive.org's names say an episode is ----
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const YEAR = "(1[89]\\d\\d|20\\d\\d)";
+// Not inside a word or a number.
+const B = "(?<![A-Za-z0-9])";
+const A = "(?![A-Za-z0-9])";
+// S01E02, s1 e2, S01.E02
+const SEASON_EPISODE = new RegExp(`${B}s(\\d{1,4})[ .-]?e(\\d{1,4})${A}`, "i");
+// 1x02
+const CROSS = new RegExp(`${B}(\\d{1,2})x(\\d{2,3})${A}`);
+// Episode 12, Ep. 314, Episode #86, and E330 or E 330 in capitals.
+const EPISODE = new RegExp(`${B}(?:episode|ep)\\.?\\s*#?\\s*(\\d{1,4})${A}`, "i");
+const E_NUMBER = new RegExp(`${B}E ?(\\d{2,4})${A}`);
+// A season alone, as in an item titled WWF Superstars S1: no number, but not the show's name.
+const SEASON = new RegExp(`${B}(?:season|s) ?\\d{1,2}${A}`, "gi");
+// Dates: 1990.01.06, 1997-01-06, 2002 01 14; January 5, 1997, SEP. 04, 1995, February 28th 1982;
+// 9 January 1987; and 01.06.96, 1-10-87, 1-10-1987, month first unless an item's own dates say
+// otherwise (23-10-21).
+const YMD = new RegExp(`${B}${YEAR}[ .-](\\d{1,2})[ .-](\\d{1,2})${A}`);
+const NAMED_MDY = new RegExp(`${B}${MONTH}\\s*(\\d{1,2})(?:st|nd|rd|th)?,?\\s+${YEAR}${A}`, "i");
+const NAMED_DMY = new RegExp(`${B}(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH},?\\s+${YEAR}${A}`, "i");
+const AMBIGUOUS = new RegExp(`${B}(\\d{1,2})[.-](\\d{1,2})[.-](\\d{4}|\\d{2})${A}`);
+const MONTH_YEAR = new RegExp(`${B}${MONTH}\\s+${YEAR}${A}`, "gi");
+const BARE_YEAR = new RegExp(`(?<![A-Za-z0-9(])${YEAR}(?![A-Za-z0-9)])`, "g");
+// Words in archive.org's file names that say how a file was made, not what it is.
+const JUNK = new RegExp(
+  `${B}(?:\\d{3,4}[pi]|\\d{2,3} ?fps|[xh]\\.?26[45]|hevc|avc|hd|sd|vhs|dvd(?:rip)?|rip|restored|remastered|original|inc|incomplete|complete|full(?: shows?)?|k81|web(?:-?dl)?|aac|mp3)${A}`,
+  "gi",
+);
+// A file that is one part of its episode: (1), Part 2, pt. 2, CD 1, disc 2.
+const PART = /(?:\((\d)\)|(?<![A-Za-z0-9])(?:part|pt|cd|disc)\.? ?(\d)(?![A-Za-z0-9]))/i;
+
+const monthOf = (name) => ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(name.slice(0, 3).toLowerCase()) + 1;
+
+function dateFrom(year, month, day) {
+  year = Number(year);
+  if (year < 100) year += year < 30 ? 2000 : 1900;
+  month = Number(month);
+  day = Number(day);
+  if (year < 1880 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return undefined;
+  return { year, month, day, iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
+}
+
+// The first date in a name, and where it is.
+function dateIn(text, dayFirst) {
+  let match;
+  if ((match = text.match(YMD))) return { match, date: dateFrom(match[1], match[2], match[3]) };
+  if ((match = text.match(NAMED_MDY))) return { match, date: dateFrom(match[3], monthOf(match[1]), match[2]) };
+  if ((match = text.match(NAMED_DMY))) return { match, date: dateFrom(match[3], monthOf(match[2]), match[1]) };
+  if ((match = text.match(AMBIGUOUS))) return { match, date: dayFirst ? dateFrom(match[3], match[2], match[1]) : dateFrom(match[3], match[1], match[2]) };
+  return undefined;
+}
+
+const spoken = (date) => `${MONTHS[date.month - 1]} ${date.day}, ${date.year}`;
+
+// A name as a person would write it: separators as spaces (a dot before a number, as in The Big
+// .22 Rifle, stays), what says how the file was made and
+// brackets left out (but a year in brackets, as in Dragnet (1951)), no dangling punctuation. The
+// first word stays whatever it is: Full House is a show.
+function tidy(name) {
+  const spaced = String(name)
+    .replace(/_+|(?<! )\.(?!\d)/g, " ")
+    .replace(/[[({][^\])}]*[\])}]/g, (group) => (/^\(\s*(1[89]|20)\d\d\s*\)$/.test(group) ? group.replace(/\s+/g, "") : " "))
+    .replace(/\s+/g, " ")
+    .trim();
+  const at = spaced.indexOf(" ");
+  const tidied = (at < 0 ? spaced : spaced.slice(0, at) + spaced.slice(at).replace(JUNK, " "))
+    .replace(/\s+/g, " ")
+    .replace(/^[\s\-–—:,;#&+.]+|[\s\-–—:,;#&+.]+$/g, "")
+    .replace(/\s+(?:and|&)$/i, "")
+    .trim();
+  return /[A-Za-z]/.test(tidied) ? tidied : "";
+}
+
+// What a name says an episode is: its season and number, its air date, and the show and the
+// episode's title around them. S01E02 comes first, then a date (a season per year, numbered by
+// month and day, so a broadcast keeps its number whatever else is picked), then Episode 12.
+function numbering(name, dayFirst) {
+  const text = String(name).replace(/_/g, " ");
+  const cut = (...matches) => {
+    let left = text;
+    for (const match of matches.filter(Boolean).sort((a, b) => b.index - a.index)) left = `${left.slice(0, match.index)} ${left.slice(match.index + match[0].length)}`;
+    return left;
+  };
+  const se = text.match(SEASON_EPISODE) ?? text.match(CROSS);
+  const dated = dateIn(text, dayFirst);
+  const date = dated?.date;
+  const ep = text.match(EPISODE) ?? text.match(E_NUMBER);
+  if (se) {
+    const before = text.slice(0, se.index);
+    return {
+      numbered: true,
+      season: Number(se[1]),
+      episode: Number(se[2]),
+      date: date?.iso,
+      show: tidy(dated && dated.match.index < se.index ? cut(dated.match).slice(0, se.index) : before),
+      title: tidy(text.slice(se.index + se[0].length)) || `Episode ${Number(se[2])}`,
+    };
+  }
+  if (date) {
+    const left = cut(dated.match, ep).replace(MONTH_YEAR, " ").replace(SEASON, " ");
+    return { numbered: true, season: date.year, episode: date.month * 100 + date.day, date: date.iso, show: tidy(left), title: spoken(date) };
+  }
+  if (ep) {
+    return { numbered: true, season: 1, episode: Number(ep[1]), show: tidy(text.slice(0, ep.index)), title: tidy(text.slice(ep.index + ep[0].length)) || `Episode ${Number(ep[1])}` };
+  }
+  return { numbered: false, show: tidy(text), title: tidy(text) };
+}
+
+// A show's name from an item's title, for files that name none: its season, years and dates left out.
+function showOfTitle(title, dayFirst) {
+  const found = numbering(title, dayFirst);
+  if (found.numbered && found.show) return found.show;
+  return tidy(String(title).replace(MONTH_YEAR, " ").replace(SEASON, " ").replace(BARE_YEAR, " "));
+}
+
+// Names that differ only in case, spaces and punctuation are one show.
+const showKey = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+const collate = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// An item's videos as episodes, one per original file (with the renditions archive.org made of
+// it, playing the best), in file-name order: each its show's name, its season, number and air date
+// as its names say (or unnumbered), its title, and a still. `series` says whether the item is a
+// show by itself.
+function episodesOf(metadata, identifier, title) {
+  const files = metadata.files;
+  const byName = new Map(files.map((file) => [file.name, file]));
+  const rootOf = (file) => {
+    let at = file;
+    for (let i = 0; i < 4 && at.source !== "original" && byName.has(at.original); i++) at = byName.get(at.original);
+    return at.name;
+  };
+  const groups = new Map();
+  for (const file of files.filter(playable)) {
+    const root = rootOf(file);
+    groups.set(root, [...(groups.get(root) ?? []), file]);
+  }
+  const roots = [...groups.keys()].sort(collate);
+  const bases = roots.map((root) => root.split("/").pop().replace(/\.[^.]+$/, ""));
+  // Two-digit dates are month first, unless one of the item's own can only be day first.
+  const dayFirst = [title, ...bases].some((name) => {
+    const match = String(name).replace(/_/g, " ").match(AMBIGUOUS);
+    return match && Number(match[1]) > 12 && Number(match[2]) <= 12;
+  });
+  const single = roots.length === 1;
+  const stills = (root) =>
+    files
+      .filter((file) => file.format === "Thumbnail" && file.original === root)
+      .map((file) => file.name)
+      .sort(collate);
+
+  const episodes = roots.map((root, i) => {
+    const file = best(groups.get(root)).name;
+    // One video: the item's title says what it is better than a file name.
+    let found = single ? numbering(title, dayFirst) : { numbered: false };
+    if (!found.numbered) found = numbering(bases[i], dayFirst);
+    else if (!found.show) found.show = numbering(bases[i], dayFirst).show;
+    const own = text(first(byName.get(root)?.title));
+    const thumbs = stills(root);
+    const part = bases[i].match(PART);
+    return {
+      key: single ? identifier : `${identifier}/${file}`,
+      file,
+      numbered: found.numbered,
+      season: found.season,
+      episode: found.episode,
+      date: found.date,
+      // The show its name says, if it says one: the item's own show is decided below.
+      show: found.numbered ? found.show : "",
+      title: (found.numbered ? found.title : "") || (single ? title : own || found.title) || bases[i],
+      part: part ? Number(part[1] ?? part[2]) : undefined,
+      thumb: thumbs[1] ?? thumbs[0],
+    };
+  });
+
+  // The item's show: the name most of its files give (in the item title's spelling when that is
+  // the same name), else its title's. A name only one file of several gives, such as a pay-per-view
+  // in a year of weekly shows, goes on the item's show; names two or more give are shows of their own.
+  const titled = showOfTitle(title, dayFirst);
+  const counts = new Map();
+  for (const episode of episodes.filter((e) => e.show)) {
+    const key = showKey(episode.show);
+    const entry = counts.get(key) ?? { count: 0, spellings: new Map() };
+    entry.count++;
+    entry.spellings.set(episode.show, (entry.spellings.get(episode.show) ?? 0) + 1);
+    counts.set(key, entry);
+  }
+  const ranked = [...counts.entries()].sort((a, b) => b[1].count - a[1].count);
+  const spelling = (key, entry) => {
+    if (showKey(titled) === key) return titled;
+    const inTitle = [...entry.spellings.keys()].find((name) => title.includes(name));
+    if (inTitle) return inTitle;
+    return [...entry.spellings.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  };
+  const main = (ranked.length && (single || ranked[0][1].count > 1) ? spelling(...ranked[0]) : titled) || tidy(identifier) || identifier;
+  for (const episode of episodes) {
+    const entry = episode.show && counts.get(showKey(episode.show));
+    episode.show = entry && (single || entry.count > 1) ? spelling(showKey(episode.show), entry) : main;
+  }
+  const numbered = episodes.filter((episode) => episode.numbered).length;
+  const series = single ? numbered === 1 && Boolean(episodes[0].show) : numbered >= 2;
+  return { episodes, series };
 }
 
 async function metadataOf(identifier) {
@@ -88,23 +310,30 @@ const decoded = (text) => {
 
 // What the person typed: archive.org links (/details/, /download/, /embed/ and the like, on
 // archive.org or one of its servers) or bare identifiers, separated by lines, commas or spaces.
-// A /download/ link to one file of an item picks that file. Each once, in the order typed; what is
-// neither is refused.
+// A /download/ link to one file of an item picks that file. A line that starts with a name and a
+// colon (`WWF Superstars: <link>`) makes the picks on it episodes of the show of that name. Each
+// once, in the order typed; what is neither is refused.
 function picksOf(entries) {
   const picks = [];
   const refused = [];
   const texts = (Array.isArray(entries) ? entries : [entries]).filter((entry) => typeof entry === "string");
-  for (const word of texts.flatMap((entry) => entry.split(/[\s,]+/)).filter(Boolean)) {
-    const linked = word.match(/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*archive\.org(?::\d+)?\/(?:(details|download|embed|stream|metadata|serve)\/|\d+\/items\/)([^/?#]+)((?:\/[^/?#]+)*)/i);
-    const identifier = decoded(linked ? linked[2] : /^[a-z0-9]/i.test(word) && !word.includes("/") ? word : "");
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(identifier)) {
-      refused.push(word);
-      continue;
+  for (const line of texts.flatMap((entry) => entry.split(/[\r\n]+/))) {
+    // A name before a colon and a space (NWA/WCW Worldwide: ...): never a link's own `https:`,
+    // which a space doesn't follow.
+    const named = line.match(/^\s*([^\s:][^:]*?)\s*:\s+(.*)$/);
+    const show = named ? named[1].trim().slice(0, 200) : undefined;
+    for (const word of (named ? named[2] : line).split(/[\s,]+/).filter(Boolean)) {
+      const linked = word.match(/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*archive\.org(?::\d+)?\/(?:(details|download|embed|stream|metadata|serve)\/|\d+\/items\/)([^/?#]+)((?:\/[^/?#]+)*)/i);
+      const identifier = decoded(linked ? linked[2] : /^[a-z0-9]/i.test(word) && !word.includes("/") ? word : "");
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(identifier)) {
+        refused.push(word);
+        continue;
+      }
+      // A file only from a link that names one to download.
+      const file = linked && /^(download|serve|\d)/i.test(linked[1] ?? "0") ? linked[3].split("/").filter(Boolean).map(decoded).join("/") : "";
+      const pick = { identifier, ...(file ? { file } : {}), ...(show ? { show } : {}) };
+      if (!picks.some((p) => p.identifier === pick.identifier && p.file === pick.file)) picks.push(pick);
     }
-    // A file only from a link that names one to download.
-    const named = linked && /^(download|serve|\d)/i.test(linked[1] ?? "0") ? linked[3].split("/").filter(Boolean).map(decoded).join("/") : "";
-    const pick = named ? { identifier, file: named } : { identifier };
-    if (!picks.some((p) => p.identifier === pick.identifier && p.file === pick.file)) picks.push(pick);
   }
   return { picks, refused };
 }
@@ -113,9 +342,10 @@ function first(value) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-// A picked film, from archive.org's metadata of it: what items() needs to list it and open() to
-// play it (`key`, its id after `ia-`, and its file), or why it is left out. Only a film to play is
-// kept, so a pick left out is looked at again each sync; a failed fetch throws.
+// A picked item, from archive.org's metadata of it: what items() needs to list it as a film and
+// open() to play it (`key`, its id after `ia-`, and its file), and its videos as episodes, with
+// whether it is a show by itself; or why it is left out. Only an item to play is kept, so a pick
+// left out is looked at again each sync; a failed fetch throws.
 async function pickOf({ identifier, file: named }) {
   const asked = named ? `${identifier}/${named}` : identifier;
   const known = storage.get(`m:${asked}`);
@@ -137,19 +367,40 @@ async function pickOf({ identifier, file: named }) {
     file = own.name;
     part = text(first(own.title)) || file.split("/").pop().replace(/\.[^.]+$/, "");
   }
+  const title = text(first(about.title)) || canonical;
+  const description = text(about.description);
+  let { episodes, series } = episodesOf(metadata, canonical, title);
+  // A link to one video of a show is that episode.
+  if (own && playable(own)) {
+    const linked = episodes.length === 1 ? episodes[0] : episodes.find((episode) => episode.file === own.name) ?? rootEpisode(metadata, episodes, own);
+    episodes = linked ? [linked] : [];
+  }
   const pick = {
     rules: PICK_RULES,
     key: part ? `${canonical}/${file}` : canonical,
     identifier: canonical,
     file,
-    title: (text(first(about.title)) || canonical) + (part ? `: ${part}` : ""),
+    title: title + (part ? `: ${part}` : ""),
     year: String(first(about.year) ?? first(about.date) ?? "").match(/^\d{4}/)?.[0],
-    description: text(about.description),
+    description,
     imdb: first(about.imdb),
+    series,
+    // A single-episode item is described by its own description; a show's goes on the show.
+    episodes: episodes.map((episode) => (episodes.length === 1 && !named ? { ...episode, summary: description || undefined } : episode)),
+    show_summary: episodes.length > 1 || named ? description || undefined : undefined,
   };
   storage.set(`m:${asked}`, pick);
   if (pick.key !== asked) storage.set(`m:${pick.key}`, pick);
   return pick;
+}
+
+// The episode a download link to a derivative (an MP4 archive.org made of an AVI) belongs to.
+function rootEpisode(metadata, episodes, own) {
+  const byName = new Map(metadata.files.map((file) => [file.name, file]));
+  let at = own;
+  for (let i = 0; i < 4 && at.source !== "original" && byName.has(at.original); i++) at = byName.get(at.original);
+  const siblings = new Set(metadata.files.filter((file) => file.name === at.name || file.original === at.name).map((file) => file.name));
+  return episodes.find((episode) => siblings.has(episode.file));
 }
 
 function link(identifier, file) {
@@ -176,6 +427,42 @@ function text(html) {
   return plain.length > 2000 ? `${plain.slice(0, 1997)}...` : plain;
 }
 
+// Episodes from every pick, each on its show (the name the person gave, else its own), numbered:
+// a show's unnumbered files after its numbered ones in Specials (season 0), or as season 1 when
+// none is numbered, in the order picked; files of one item on one number are parts of that episode.
+function placed(episodes) {
+  const shows = new Map();
+  for (const episode of episodes) {
+    const key = showKey(episode.show);
+    if (!shows.has(key)) shows.set(key, { title: episode.show, poster: `https://archive.org/services/img/${episode.identifier}`, episodes: [] });
+    const show = shows.get(key);
+    show.summary ??= episode.show_summary;
+    show.episodes.push(episode);
+  }
+  for (const show of shows.values()) {
+    const numbered = show.episodes.some((episode) => episode.numbered);
+    let next = 1;
+    for (const episode of show.episodes) {
+      episode.show = show.title;
+      episode.show_display = { title: show.title, summary: show.summary, poster: show.poster };
+      if (!episode.numbered) Object.assign(episode, { season: numbered ? 0 : 1, episode: next++ });
+    }
+    const at = new Map();
+    for (const episode of show.episodes) {
+      const spot = `${episode.identifier}\n${episode.season}\n${episode.episode}`;
+      at.set(spot, [...(at.get(spot) ?? []), episode]);
+    }
+    for (const same of at.values()) {
+      if (same.length < 2) continue;
+      same.sort((a, b) => (a.part ?? 0) - (b.part ?? 0) || collate(a.file, b.file)).forEach((episode, i) => (episode.part = i + 1));
+    }
+    for (const episode of show.episodes) {
+      if (!(at.get(`${episode.identifier}\n${episode.season}\n${episode.episode}`).length > 1)) delete episode.part;
+    }
+  }
+  return episodes;
+}
+
 /** @type {Addon} */
 export default {
   async items(ctx) {
@@ -194,6 +481,21 @@ export default {
     const items = [];
     const seen = new Set();
     let probeUntil = Date.now() + PROBE_BUDGET_MS;
+    // rex shows a title once it knows what is in it. A file never changes, so each is probed once.
+    const probed = async (key, identifier, file) => {
+      let probe = storage.get(`p:${key}`);
+      if (!probe && Date.now() < probeUntil) {
+        try {
+          probe = await ffprobe(link(identifier, file));
+          storage.set(`p:${key}`, probe);
+        } catch (error) {
+          console.warn(`${key}: ${error.message}`);
+          // Without ffprobe on this host, none will work: leave them all to rex-addons.
+          if (/not available/.test(error.message)) probeUntil = 0;
+        }
+      }
+      return probe;
+    };
     const add = async (key, identifier, file, about) => {
       if (seen.has(key)) return;
       seen.add(key);
@@ -215,25 +517,45 @@ export default {
       // archive.org names an IMDb title for a few films: Plex then names and pictures them.
       const imdb = String(about.imdb ?? "").match(/tt\d{5,}/);
       if (imdb) Object.assign(item, { kind: "movie", ids: { imdb: imdb[0] } });
-      // rex shows a film once it knows what is in it. A file never changes, so each is probed once.
-      let probe = storage.get(`p:${key}`);
-      if (!probe && Date.now() < probeUntil) {
-        try {
-          probe = await ffprobe(link(identifier, file));
-          storage.set(`p:${key}`, probe);
-        } catch (error) {
-          console.warn(`${key}: ${error.message}`);
-          // Without ffprobe on this host, none will work: leave them all to rex-addons.
-          if (/not available/.test(error.message)) probeUntil = 0;
-        }
-      }
+      const probe = await probed(key, identifier, file);
+      if (probe) item.media_info = probe;
+      items.push(item);
+    };
+    // An episode: on the show its source names, with no ids (archive.org knows none), so rex puts
+    // it in a TV library under a show of that name, on its season and number.
+    const addEpisode = async (episode) => {
+      if (seen.has(episode.key)) return;
+      seen.add(episode.key);
+      const { identifier, file } = episode;
+      const extension = file.split(".").pop().toLowerCase();
+      const name = episode.key === identifier ? identifier : file.replace(/\.[^.]+$/, "");
+      const item = {
+        id: `ia-${episode.key}`,
+        path: `internet-archive/${identifier}/${name}.${extension}`,
+        kind: "episode",
+        season: episode.season,
+        episode: episode.episode,
+        ...(episode.part ? { part: episode.part } : {}),
+        name: episode.show,
+        release: `internet-archive/${identifier}`,
+        display: {
+          title: episode.title,
+          summary: episode.summary,
+          date: episode.date,
+          thumb: episode.thumb ? link(identifier, episode.thumb) : `https://archive.org/services/img/${identifier}`,
+          show: episode.show_display,
+        },
+      };
+      const probe = await probed(episode.key, identifier, file);
       if (probe) item.media_info = probe;
       items.push(item);
     };
 
-    // The person's own films first, so they are probed first.
+    // The person's own films and shows first, so they are probed first.
     const kept = new Set();
     const brought = [];
+    const episodes = [];
+    let playing = 0;
     let failed = false;
     for (const asked of picks) {
       const typed = asked.file ? `${asked.identifier}/${asked.file}` : asked.identifier;
@@ -251,8 +573,21 @@ export default {
         continue;
       }
       kept.add(pick.key);
+      playing++;
+      if ((asked.show || pick.series) && pick.episodes.length) {
+        for (const episode of pick.episodes) {
+          kept.add(episode.key);
+          if (episodes.some((e) => e.key === episode.key)) continue;
+          episodes.push({ ...episode, identifier: pick.identifier, show: asked.show || episode.show, show_summary: pick.show_summary });
+        }
+        continue;
+      }
       brought.push(pick.key);
       await add(pick.key, pick.identifier, pick.file, pick);
+    }
+    for (const episode of placed(episodes)) {
+      brought.push(episode.key);
+      await addEpisode(episode);
     }
 
     let docs = [];
@@ -295,7 +630,8 @@ export default {
       if (!kept.has(old)) ["f", "p", "m"].forEach((kind) => storage.delete(`${kind}:${old}`));
     }
     storage.set("listed", [...kept]);
-    if (picks.length) console.log(`${brought.length} of ${picks.length} films picked can be played`);
+    if (picks.length) console.log(`${playing} of ${picks.length} films picked can be played`);
+    if (episodes.length) console.log(`${episodes.length} episodes of ${new Set(episodes.map((e) => e.show)).size} shows picked`);
     if (count > 0) console.log(`${listedPlayable} of ${docs.length} films have one playable video`);
 
     // An empty answer changes nothing in rex, so the films from before would stay: say why instead.
@@ -315,11 +651,11 @@ export default {
 
   async open(id) {
     const key = id.replace(/^ia-/, "");
-    const pick = storage.get(`m:${key}`);
-    if (pick?.file) return { url: link(pick.identifier, pick.file) };
-    // A file the person picked by its link, named in the id.
+    // A file the person picked by its link, or an episode of an item of several: named in the id.
     const at = key.indexOf("/");
     if (at > 0) return { url: link(key.slice(0, at), key.slice(at + 1)) };
+    const pick = storage.get(`m:${key}`);
+    if (pick?.file) return { url: link(pick.identifier, pick.file) };
     const chosen = await fileOf(key);
     if (!chosen.file) throw new Error(`${key}: ${chosen.skip}`);
     return { url: link(key, chosen.file) };

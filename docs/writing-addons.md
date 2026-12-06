@@ -226,6 +226,12 @@ plays such a title through its conversion, copying what it can. The
 [YouTube addon](https://github.com/debridmediamanager/rex-community-addons/blob/main/addons/youtube/main.js) writes one for each video, its segments byte ranges
 (`EXT-X-BYTERANGE`) of YouTube's files.
 
+A recording's master may list several variants: rex takes the best. A live channel's should name
+**one**: rex converts a live channel by kind, FFmpeg's first video and audio stream, which is the
+master's first variant (360p on ARD's), or one with no picture at all. Cut a channel's master to
+its best variant when it opens, as the
+[IPTV addon](https://github.com/debridmediamanager/rex-community-addons/blob/main/addons/iptv/main.js) does.
+
 ## What your code can use
 
 Plain JavaScript, plus these:

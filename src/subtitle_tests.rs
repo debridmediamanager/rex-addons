@@ -59,8 +59,8 @@ fn idle(app: &App, id: &str) -> Json {
     panic!("the sync never ended");
 }
 
-/// An addon may list titles, find subtitles, translate them, or any of those, each group of
-/// functions whole; what it does is kept over a restart, as nothing runs main.js on a start.
+/// An addon may list titles, curate collections, find subtitles or translate them. Each group
+/// of functions must be whole, and the host remembers those groups across a restart.
 #[test]
 fn installing_takes_any_whole_group_of_functions() {
     let data = data("groups");
@@ -68,7 +68,8 @@ fn installing_takes_any_whole_group_of_functions() {
     for (id, source, provides) in [
         ("finds", "export default { subtitles() {}, subtitle() {} };", json!(["subtitles"])),
         ("translates", "export default { translate() {} };", json!(["translate"])),
-        ("all", "export default { items() {}, open() {}, subtitles() {}, subtitle() {}, translate() {} };", json!(["content", "subtitles", "translate"])),
+        ("all", "export default { items() {}, open() {}, subtitles() {}, subtitle() {}, translate() {}, collections() {} };", json!(["content", "subtitles", "translate", "collections"])),
+        ("curates", "export default { collections() {} };", json!(["collections"])),
         ("titles", "export default { items() {}, open() {} };", json!(["content"])),
     ] {
         app.install(&manifest(id), source, None).unwrap();
@@ -79,7 +80,7 @@ fn installing_takes_any_whole_group_of_functions() {
         ("export default { subtitle() {}, translate() {} };", "main.js exports no subtitles()"),
         ("export default { items() {}, open() {}, subtitles() {} };", "main.js exports no subtitle()"),
         ("export default { open() {}, translate() {} };", "main.js exports no items()"),
-        ("export default { search() {} };", "main.js exports none of items() and open(), subtitles() and subtitle(), or translate()"),
+        ("export default { search() {} };", "main.js must export items() and open(), subtitles() and subtitle(), translate(), or collections()"),
     ] {
         assert_eq!(app.install(&manifest("half"), source, None).unwrap_err(), format!("main.js: {error}"), "{source}");
     }
@@ -90,7 +91,7 @@ fn installing_takes_any_whole_group_of_functions() {
     // An update that drops a group drops it from what the addon does.
     app.install(&manifest("all"), "export default { subtitles() {}, subtitle() {} };", None).unwrap();
     let again = App::new(data.clone(), "http://127.0.0.1:9".into(), "127.0.0.1:9".parse().unwrap(), None, None);
-    for (id, provides) in [("finds", json!(["subtitles"])), ("translates", json!(["translate"])), ("all", json!(["subtitles"])), ("titles", json!(["content"]))] {
+    for (id, provides) in [("finds", json!(["subtitles"])), ("translates", json!(["translate"])), ("all", json!(["subtitles"])), ("curates", json!(["collections"])), ("titles", json!(["content"]))] {
         assert_eq!(again.status(id).unwrap()["provides"], provides, "{id}");
     }
     let _ = std::fs::remove_dir_all(&data);

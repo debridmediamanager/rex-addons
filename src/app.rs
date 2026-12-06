@@ -55,7 +55,7 @@ static SIGN_INS: AtomicU64 = AtomicU64::new(0);
 /// Each addon's answers (`Addon::answers`) get the next number, never one an addon had before.
 static ANSWERS: AtomicU64 = AtomicU64::new(0);
 /// What an addon does, by what its main.js exports, each group all of its functions or none:
-/// titles to list and play, subtitles to find and fetch, and subtitles to translate.
+/// titles to list and play, subtitles to find and fetch or translate, and collections to curate.
 const GROUPS: [(&str, &[&str]); 4] = [("content", &["items", "open"]), ("subtitles", &["subtitles", "subtitle"]),
     ("translate", &["translate"]), ("collections", &["collections"])];
 
@@ -476,7 +476,7 @@ impl App {
             }
         }
         if !GROUPS.iter().any(|(_, names)| has(names[0])) {
-            return Err("main.js: main.js exports none of items() and open(), subtitles() and subtitle(), or translate(), or collections()".into());
+            return Err("main.js: main.js must export items() and open(), subtitles() and subtitle(), translate(), or collections()".into());
         }
         if let Some(absent) = needed.iter().find(|name| !has(name)) {
             return Err(missing(absent));
@@ -784,8 +784,7 @@ impl App {
             if status != 200 { return Err(format!("rex refused collections ({status}): {}", reply["error"])); }
             Ok(reply["titles"].as_u64().unwrap_or_default() as usize)
         };
-        // No titles to list: its sync only tells rex where to ask it for subtitles, on the
-        // schedule and retries a sync has, so rex finds it once rex answers.
+        // A collection or subtitle addon can register and sync without providing its own titles.
         if !provides.iter().any(|g| g == "content") {
             // Updated from a version with titles: nothing plays them now, so rex forgets them, with
             // the two-step delete a removal uses, and so does the index. Once: then it has none.

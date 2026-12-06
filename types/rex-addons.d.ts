@@ -42,6 +42,8 @@ interface Addon<Config = AddonConfig> {
   subtitle?(id: string, ctx: AddonContext<Config>): Awaitable<SubtitleFile>;
   /** One batch of a subtitle's lines, translated: each id of `batch.lines` once. `open()`'s limits, for each batch. */
   translate?(batch: TranslateBatch, ctx: AddonContext<Config>): Awaitable<{ lines: TranslatedLine[] }>;
+  /** Named collections of existing Plex movies and shows, in source order. Needs `"host": "0.11"`. */
+  collections?(ctx: AddonContext<Config>): Awaitable<CuratedCollection[]>;
   /** The functions the manifest's `exports` names, for `addons.call`: called with the caller's arguments, then `ctx`. */
   [exported: string]: unknown;
 }
@@ -51,6 +53,14 @@ interface Addon<Config = AddonConfig> {
  * Put `/** @type {SubtitleAddon} *\/` on the line above `export default {`.
  */
 type SubtitleAddon<Config = AddonConfig> = Partial<Addon<Config>>;
+
+/** An addon that supplies collections of existing library titles. */
+type CollectionAddon<Config = AddonConfig> = Required<Pick<Addon<Config>, "collections">>;
+
+interface CuratedCollection {
+  title: string;
+  items: { kind: "movie" | "show"; ids: Pick<ItemIds, "imdb" | "tmdb" | "tvdb"> }[];
+}
 
 /** What `subtitles()` is asked: the fields rex knows. */
 interface SubtitleQuery {
@@ -237,6 +247,8 @@ interface Item {
   part?: number;
   /** With `kind: "extra"`: the clip's type. Anything else is `other`. */
   extra_type?: "trailer" | "deleted" | "featurette" | "behindthescenes" | "interview" | "scene" | "short" | "opening" | "ending" | "other" | (string & {});
+  /** With `kind: "extra"`, attaches to an existing title by external ID, including across sources. */
+  extra_for?: { kind: "movie" | "show"; ids: Pick<ItemIds, "imdb" | "tmdb" | "tvdb"> };
   /** Groups a release's files (a season's episodes, a track's album). Default: the folder above `path`. */
   release?: string;
   /** A movie's edition label. `""` clears it. */

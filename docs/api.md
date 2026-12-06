@@ -96,7 +96,7 @@ its own; it fetches nothing from elsewhere, and no other page may frame it.
 | `update_available` | Its repository offers a higher `version` |
 | `update_hosts` | When `update_available`, the hosts that version would reach, so the app can ask before an update widens them; `null` otherwise |
 | `update_host_settings` | When `update_available`, the labels of the `host` settings that version adds (a setting it turns into one counts, and its saved value is cleared), such as `["Server"]`; `[]` when none, `null` otherwise. Each is an address the person may be asked for, which the addon would then reach |
-| `provides` | What it does, by the functions its `main.js` exports: `content` (`items` and `open`: titles), `subtitles` (`subtitles` and `subtitle`: it finds subtitles) and `translate` (it translates them), in that order, one or more. An addon without `content` never syncs titles (`items` stays `0`); its sync only registers it with rex ([what rex reads](#what-rex-reads)) |
+| `provides` | The capabilities its `main.js` exports. `content` pairs `items` with `open`, `subtitles` pairs `subtitles` with `subtitle`, `translate` translates subtitles, and `collections` curates existing titles. For a collections-only addon, `items` counts the titles matched in rex. |
 | `requires` | One entry per addon its manifest `requires`: `{"id": "youtube", "ok": true, "reason": null}`, or `ok: false` with `reason` `"not installed"`, `"disabled"` or `"sign in needed"`, for the app to say what to do first. `[]` for an addon that requires none |
 | `sign_in` | `null` for an addon that needs no account. Else `{"label": "Sign in to Example", "kind": "code", "account": "name" or null, "pending": {"code": "ABCD-EFGH", "url": "https://example.com/device", "expires_at": 1794330057} or null, "error": "..." or null}`: `label` for the button; `kind` how it signs in, always `code` but for an addon whose `error_kind` is `update` (treat any other kind as that); `account` the name it is signed in as; `pending`, while a sign-in waits, the code to show and the address to type it at, until `expires_at` (Unix seconds); `error` why the last sign-in failed or the website signed it out. An addon with `sign_in` and no `account` doesn't sync (its error is `sign in first`, kind `sign_in`) and isn't retried, and its titles answer `502` to rex. Read the addon every couple of seconds while `pending` is set: it turns `null` with `account` set once the person entered the code, or with `error` set when the sign-in failed or expired |
 
@@ -273,6 +273,11 @@ translates subtitles also says where rex asks it for them, and what it does:
 
 `search` is the `subtitles` group, `translate` the `translate` one. One with no titles registers
 and sends rex none, at each sync (`refresh_minutes`), so rex finds it once rex answers.
+
+An addon with `collections()` registers with `"curation": true`. Each sync sends its collection
+names and ordered external IDs to the
+[rex feed collections route](https://github.com/debridmediamanager/rex/blob/main/docs/feed-api.md).
+The result counts the existing movie or show titles that matched.
 
 rex reads a title at `GET /bytes/<id>/<path>`: rex-addons asks the addon's `open()` and answers `302` to the link, or,
 when the link needs headers, relays it with the client's `Range`. When `open()` wrote HLS

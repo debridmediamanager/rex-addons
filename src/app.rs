@@ -455,6 +455,9 @@ impl App {
         if manifest.sign_in.is_some() {
             needed.extend(["signIn".to_string(), "signInPoll".into()]);
         }
+        if manifest.artwork {
+            needed.push("artwork".into());
+        }
         needed.extend(manifest.exports.iter().cloned());
         let asked: Vec<Json> = GROUPS.iter().flat_map(|(_, names)| names.iter()).map(|name| json!(name)).chain(needed.iter().map(|name| json!(name))).collect();
         let found = sandbox::call(&env, "", &asked, sandbox::OPEN).map_err(|error| format!("main.js: {error}"))?;
@@ -590,6 +593,25 @@ impl App {
         let env = self.env(id, manifest, config, source, storage, true);
         let answer = sandbox::call(&env, "open", &[json!(item), call_ctx(manifest, config)], sandbox::OPEN)?;
         opened_from(&answer, manifest, &env.hosts)
+    }
+
+    /// What an addon serves for an image key it included in a title's display.
+    pub fn artwork(self: &Arc<Self>, id: &str, key: &str) -> Result<Option<(Opened, net::Hosts)>, String> {
+        let (manifest, source, config, storage) = {
+            let addons = self.addons.lock().unwrap();
+            let Some(addon) = addons.get(id).filter(|a| a.enabled && a.signed_in() && a.manifest.artwork) else { return Ok(None); };
+            (addon.manifest.clone(), addon.source.clone(), addon.config.clone(), addon.storage.clone())
+        };
+        let env = self.env(id, &manifest, &config, &source, storage, true);
+        let answer = sandbox::call(&env, "artwork", &[json!(key), call_ctx(&manifest, &config)], sandbox::OPEN)?;
+        if answer.is_null() {
+            return Ok(None);
+        }
+        let opened = opened_from(&answer, &manifest, &env.hosts)?;
+        if opened.playlists.is_some() {
+            return Err("artwork() must return an image URL".into());
+        }
+        Ok(Some((opened, env.hosts)))
     }
 
     pub fn forget_open(&self, id: &str, item: &str) {
@@ -759,6 +781,9 @@ impl App {
         ctx["reason"] = json!(reason);
         ctx["full"] = json!(run.full);
         ctx["last_sync"] = json!(last_sync);
+        if manifest.artwork {
+            ctx["artwork_url"] = json!(format!("{}/.artwork/", self.byte_base(id)));
+        }
         let session = format!("{}-{}", now(), std::process::id());
         let (mut part, mut fresh, mut held, mut removed) = (0, HashMap::new(), BTreeSet::new(), Vec::new());
         let (full, mut seen) = (run.full, Seen::default());

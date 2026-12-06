@@ -56,6 +56,10 @@
       "description": "Libraries of the addon's own, in rex's directories shape, such as [{\"name\": \"youtube\", \"shows\": \"YouTube\"}]: titles whose path starts with youtube/ go to a TV library called YouTube. https://github.com/debridmediamanager/rex/blob/main/docs/feed-api.md#libraries-a-source-declares",
       "type": ["array", "null"]
     },
+    "artwork": {
+      "description": "The addon supplies authenticated display artwork via artwork(key, ctx).",
+      "type": ["boolean", "null"]
+    },
     "sign_in": {
       "description": "For an addon that needs the person's account on a website, such as {\"label\": \"Sign in to Example\"}. Needs \"host\": \"0.3\".",
       "type": ["object", "null"],

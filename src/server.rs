@@ -272,6 +272,9 @@ fn bytes(app: &Arc<App>, request: Request, rest: &str) {
             .or_else(|| find(&decoded[..decoded.len() - 1]).filter(|_| decoded.len() > 1).map(|(item, hosts)| (item, hosts, decoded.last().cloned())))
     };
     let Some((item, hosts, child)) = item else {
+        if let Some(key) = encoded.strip_prefix(".artwork/") {
+            return artwork(app, request, id, key);
+        }
         let _ = request.respond(error(404, "no such item"));
         return;
     };
@@ -309,13 +312,38 @@ fn bytes(app: &Arc<App>, request: Request, rest: &str) {
                 let _ = request.respond(Response::empty(302).with_header(header("Location", &opened.url)));
                 return;
             }
-            if let Err(e) = proxy(request, &hosts, &opened.url, &opened.headers, None) {
+            if let Err(e) = proxy(request, &hosts, &opened.url, &opened.headers, ProxyKind::Bytes) {
                 app.forget_open(id, &item);
                 app::warn(id, &format!("{item}: {e}"));
             }
         }
         _ => {
             let _ = request.respond(error(405, "GET, HEAD or DELETE"));
+        }
+    }
+}
+
+fn artwork(app: &Arc<App>, request: Request, id: &str, key: &str) {
+    if !matches!(request.method(), Method::Get | Method::Head) {
+        let _ = request.respond(error(405, "GET or HEAD"));
+        return;
+    }
+    if !host_is_an_address(&request) || from_a_page(&request) {
+        let _ = request.respond(error(403, "only rex reads addon artwork here"));
+        return;
+    }
+    if key.is_empty() || key.len() > 128 || !key.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
+        let _ = request.respond(error(404, "no such artwork"));
+        return;
+    }
+    match app.artwork(id, key) {
+        Ok(Some((opened, hosts))) => {
+            let _ = proxy(request, &hosts, &opened.url, &opened.headers, ProxyKind::Artwork);
+        }
+        Ok(None) => { let _ = request.respond(error(404, "no such artwork")); }
+        Err(e) => {
+            app::warn(id, &e);
+            let _ = request.respond(error(502, "could not open artwork"));
         }
     }
 }
@@ -366,7 +394,13 @@ fn json_body(request: &mut Request) -> Result<String, (u16, String)> {
 /// Relays a link with the client's Range, through the addon's sandboxed client. With
 /// `playlists` (the relay's own base), an HLS playlist comes back with its URIs pointed
 /// through the relay. An error, or an answer of 400 or more, is the caller's to log.
-fn proxy(request: Request, hosts: &net::Hosts, url: &str, extra: &[(String, String)], playlists: Option<&str>) -> Result<(), String> {
+enum ProxyKind<'a> {
+    Bytes,
+    Playlist(&'a str),
+    Artwork,
+}
+
+fn proxy(request: Request, hosts: &net::Hosts, url: &str, extra: &[(String, String)], kind: ProxyKind<'_>) -> Result<(), String> {
     let mut headers = extra.to_vec();
     headers.push(("Accept-Encoding".into(), "identity".into()));
     if let Some(range) = request.headers().iter().find(|h| h.field.equiv("Range")) {
@@ -376,24 +410,35 @@ fn proxy(request: Request, hosts: &net::Hosts, url: &str, extra: &[(String, Stri
     let (upstream, final_url) = match net::request(&net::sandboxed_agent(hosts), hosts, method, url, &headers, None) {
         Ok(answer) => answer,
         Err(e) => {
-            let _ = request.respond(error(502, &e));
+            let _ = request.respond(error(502, if matches!(kind, ProxyKind::Artwork) { "could not fetch artwork" } else { &e }));
             return Err(e);
         }
     };
     let status = upstream.status();
-    let kind = upstream.header("Content-Type").unwrap_or_default().to_ascii_lowercase();
-    if let Some(base) = playlists.filter(|_| status < 300 && (kind.contains("mpegurl") || final_url.split(['?', '#']).next().unwrap_or("").ends_with(".m3u8"))) {
-        let mut text = String::new();
-        upstream.into_reader().take(4 << 20).read_to_string(&mut text).map_err(|e| e.to_string())?;
-        let playlist = url::Url::parse(&final_url).map_err(|e| e.to_string())?;
-        let rewritten = crate::probe::rewrite_playlist(&text, &playlist, base);
-        let _ = request.respond(Response::from_string(rewritten).with_header(header("Content-Type", "application/vnd.apple.mpegurl")));
-        return Ok(());
+    let content_type = upstream.header("Content-Type").unwrap_or_default().to_ascii_lowercase();
+    let artwork = matches!(kind, ProxyKind::Artwork);
+    let mime = content_type.split(';').next().unwrap_or_default().trim();
+    if artwork && (status >= 300 || !matches!(mime, "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif")) {
+        let _ = request.respond(error(502, "the artwork link did not return an image"));
+        return Err("the artwork link did not return an image".into());
     }
-    let copied: Vec<Header> = ["Content-Type", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"]
+    if let ProxyKind::Playlist(base) = kind {
+        if status < 300 && (content_type.contains("mpegurl") || final_url.split(['?', '#']).next().unwrap_or("").ends_with(".m3u8")) {
+            let mut text = String::new();
+            upstream.into_reader().take(4 << 20).read_to_string(&mut text).map_err(|e| e.to_string())?;
+            let playlist = url::Url::parse(&final_url).map_err(|e| e.to_string())?;
+            let rewritten = crate::probe::rewrite_playlist(&text, &playlist, base);
+            let _ = request.respond(Response::from_string(rewritten).with_header(header("Content-Type", "application/vnd.apple.mpegurl")));
+            return Ok(());
+        }
+    }
+    let mut copied: Vec<Header> = ["Content-Type", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"]
         .iter()
         .filter_map(|name| upstream.header(name).map(|value| header(name, value)))
         .collect();
+    if artwork {
+        copied.push(header("X-Content-Type-Options", "nosniff"));
+    }
     let length = upstream.header("Content-Length").and_then(|v| v.parse().ok());
     // With the origin's length, never chunked (tiny_http chunks 32 KB and more by default): FFmpeg
     // 4.4 reads `Transfer-Encoding: chunked` after `Content-Range` as a file of unknown size, then
@@ -432,7 +477,7 @@ fn relay(app: &Arc<App>, request: Request, rest: &str) {
         let _ = request.respond(error(400, "not a link"));
         return;
     };
-    let _ = proxy(request, &relay.hosts, &target, &relay.headers, Some(&base));
+    let _ = proxy(request, &relay.hosts, &target, &relay.headers, ProxyKind::Playlist(&base));
 }
 
 #[cfg(test)]
@@ -598,6 +643,44 @@ mod tests {
         let response = status(agent().get(&format!("http://{addr}/bytes/demo/films/a%20film.mp4")).call());
         assert_eq!(response.status(), 502);
         assert!(response.into_string().unwrap().contains("not on the addon's hosts"));
+    }
+
+    #[test]
+    fn artwork_relays_images_and_keeps_upstream_credentials_at_the_host() {
+        let Some(lan) = lan_ip() else { return; };
+        let upstream = tiny_http::Server::http("0.0.0.0:0").unwrap();
+        let upstream_port = upstream.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            for request in upstream.incoming_requests() {
+                assert!(request.headers().iter().any(|h| h.field.equiv("Authorization") && h.value == "Bearer artwork-secret"));
+                let mime = if request.url() == "/cover" { "image/png" } else { "text/html" };
+                let _ = request.respond(Response::from_string("upstream body").with_header(header("Content-Type", mime)));
+            }
+        });
+        let source = format!(r#"export default {{
+          items() {{ return []; }}, open() {{}},
+          artwork(key) {{
+            if (key === 'unknown') return null;
+            if (key === 'elsewhere') return {{ url: 'https://example.com/image.jpg' }};
+            return {{ url: 'http://{lan}:{upstream_port}/' + key, headers: {{ Authorization: 'Bearer artwork-secret' }} }};
+          }},
+        }};"#);
+        let (_, addr) = start_manifest("127.0.0.1:0", json!({
+            "id": "demo", "name": "Demo", "version": "1.0.0", "hosts": [lan.to_string()], "artwork": true,
+        }), &source, None);
+        let base = format!("http://{addr}/bytes/demo/.artwork");
+        let cover = status(agent().get(&format!("{base}/cover")).call());
+        assert_eq!(cover.status(), 200);
+        assert_eq!(cover.header("Content-Type"), Some("image/png"));
+        assert_eq!(cover.header("Location"), None);
+        assert_eq!(cover.header("Authorization"), None);
+        assert_eq!(cover.into_string().unwrap(), "upstream body");
+        assert_eq!(status(agent().get(&format!("{base}/cover")).set("Origin", "https://example.com").call()).status(), 403);
+        for (key, expected) in [("unknown", 404), ("other", 502), ("elsewhere", 502)] {
+            let response = status(agent().get(&format!("{base}/{key}")).call());
+            assert_eq!(response.status(), expected);
+            assert!(!response.into_string().unwrap().contains("upstream body"));
+        }
     }
 
     #[test]

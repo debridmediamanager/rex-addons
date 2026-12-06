@@ -28,6 +28,8 @@ interface Addon<Config = AddonConfig> {
   items(ctx: ItemsContext<Config>): Awaitable<Item[] | ItemsPage | ItemsChanges>;
   /** Where one title plays from. The answer is reused for 10 minutes. 10 s of JavaScript, 90 s in all. */
   open(id: string, ctx: AddonContext<Config>): Awaitable<Opened>;
+  /** Resolves a key published under `ctx.artwork_url`. The host relays the image on the addon's behalf. */
+  artwork?(key: string, ctx: AddonContext<Config>): Awaitable<{ url: string; headers?: Record<string, string> } | null>;
   /** With `sign_in` (kind `code`): starts a sign-in and returns the code the person types. Needs `"host": "0.3"`. */
   signIn?(ctx: AddonContext<Config>): Awaitable<SignInStart>;
   /** With `sign_in` (kind `code`): called every `interval` seconds with `signIn()`'s `state`. Throw when the website refused. */
@@ -134,6 +136,8 @@ interface ItemsContext<Config = AddonConfig> extends AddonContext<Config> {
   last_sync: number | null;
   /** The `next` of the page before; absent on the first page (rex-addons 0.8). */
   cursor?: any;
+  /** On hosts with an artwork relay, append a key and use the URL in an item's display artwork. */
+  artwork_url?: string;
 }
 
 /**

@@ -48,6 +48,8 @@ pub struct Manifest {
     pub exports: Vec<String>,
     /// Addons whose exports it calls.
     pub requires: Vec<String>,
+    /// Supplies authenticated display artwork through the host.
+    pub artwork: bool,
     pub raw: Json,
 }
 
@@ -208,6 +210,11 @@ impl Manifest {
         if raw.get("directories").is_some_and(|d| !d.is_null() && !d.is_array()) {
             return Err("manifest: directories must be a list, such as [{\"name\": \"youtube\", \"shows\": \"YouTube\"}]".into());
         }
+        let artwork = match raw.get("artwork") {
+            None | Some(Json::Null) => false,
+            Some(Json::Bool(artwork)) => *artwork,
+            Some(_) => return Err("manifest: artwork must be true or false".into()),
+        };
         // An older rex-addons would install it and never sign it in.
         if sign_in.is_some() && host.as_deref().is_none_or(|host| newer("0.3", host)) {
             return Err("manifest: sign_in needs \"host\": \"0.3\" or newer".into());
@@ -223,7 +230,7 @@ impl Manifest {
         if config.iter().any(|field| field.kind == "host") && host.as_deref().is_none_or(|host| newer("0.7", host)) {
             return Err("manifest: a host setting needs \"host\": \"0.7\" or newer".into());
         }
-        Ok(Manifest { id, name, version, description, hosts: Hosts::from(hosts), config, refresh_minutes, host, sign_in, exports, requires, raw: raw.clone() })
+        Ok(Manifest { id, name, version, description, hosts: Hosts::from(hosts), config, refresh_minutes, host, sign_in, exports, requires, artwork, raw: raw.clone() })
     }
 
     /// Installing refuses an addon that needs a newer rex-addons, or a sign-in kind it no longer has.

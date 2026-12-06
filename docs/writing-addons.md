@@ -188,6 +188,15 @@ Called when rex reads a title, and when rex-addons probes a title you sent witho
 The link must be on one of your `hosts`. An answer is reused for 10 minutes, so `open()` isn't
 called for every seek.
 
+### Artwork that needs authentication
+
+Set `"artwork": true` in the manifest. If the host supplies `ctx.artwork_url` to `items()`, append an image key to that URL and use the
+result in a `display` artwork field. Implement `artwork(key, ctx)` to return `{url, headers?}`,
+or `null` for a key you did not publish. Keys can contain up to 128 ASCII letters, numbers,
+underscores and hyphens. The host checks the link and its redirects against your `hosts` and
+relays JPEG, PNG, GIF, WebP or AVIF to rex with the headers you provide. Credentials stay in the
+addon request. Keep the keys stable for unchanged images.
+
 ### Playlists you write
 
 `playlist` is the text of an HLS master playlist, and `playlists` the media playlists it names,

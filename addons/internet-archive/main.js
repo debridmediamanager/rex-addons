@@ -504,7 +504,8 @@ async function pickOf({ identifier, file: named, show }) {
     episodes: episodes.map((episode) => (episodes.length === 1 && !named ? { ...episode, summary: description || undefined } : episode)),
     show_summary: episodes.length > 1 || named ? description || undefined : undefined,
   };
-  keep(`m:${asked}`, pick);
+  // What a show's ids and a failed read rely on: probes give way to it.
+  keepSurely(`m:${asked}`, pick);
   if (pick.key !== asked) keep(`m:${pick.key}`, pick);
   return pick;
 }
@@ -682,9 +683,9 @@ export default {
           summary: episode.summary,
           date: episode.date,
           thumb: episode.thumb ? link(identifier, episode.thumb) : `https://archive.org/services/img/${identifier}`,
-          // The show's summary and poster once a sync, on its first episode: an empty field says
-          // nothing to rex, and on each of thousands of episodes its summary was most of the answer.
-          show: described.has(episode.show) ? { title: episode.show } : episode.show_display,
+          // The show's summary once a sync, on its first episode: an empty field says nothing to
+          // rex, and on each of thousands of episodes its summary was most of the answer.
+          show: described.has(episode.show) ? { title: episode.show, poster: episode.show_display.poster } : episode.show_display,
         },
       };
       described.add(episode.show);
@@ -737,6 +738,8 @@ export default {
           kept.add(episode.key);
           if (picked.has(episode.key)) continue;
           picked.add(episode.key);
+          // Past the cap, not even held: memory would grow with every episode picked.
+          if (episodes.length >= MAX_EPISODES) continue;
           episodes.push({ ...episode, identifier: pick.identifier, show: asked.show || episode.show, show_summary: pick.show_summary });
         }
         continue;
@@ -747,14 +750,14 @@ export default {
     const shows = placed(episodes, storage.get("numbers") ?? {});
     if (Object.keys(shows.numbers).length) keepSurely("numbers", shows.numbers);
     else storage.delete("numbers");
-    if (shows.episodes.length > MAX_EPISODES) {
-      warn(`only the first ${MAX_EPISODES} of the ${shows.episodes.length} episodes picked are synced: more do not fit in the memory an addon has`);
+    if (picked.size > MAX_EPISODES) {
+      warn(`only the first ${MAX_EPISODES} of the ${picked.size} episodes picked are synced: more do not fit in the memory an addon has`);
     }
-    for (const episode of shows.episodes.slice(0, MAX_EPISODES)) {
+    for (const episode of shows.episodes) {
       await addEpisode(episode);
     }
     // Done with: the picks' episodes are as large again as the titles made of them.
-    const episodeCount = episodes.length;
+    const episodeCount = picked.size;
     const showCount = new Set(episodes.map((e) => e.show)).size;
     episodes.length = 0;
     shows.episodes.length = 0;

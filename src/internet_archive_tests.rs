@@ -571,10 +571,11 @@ fn single_broadcasts_join_their_show() {
     assert_eq!(one["path"], "internet-archive/superstars11087/superstars11087.mp4");
     assert_eq!((&one["display"]["title"], &one["display"]["date"]), (&json!("January 10, 1987"), &json!("1987-01-10")));
     assert!(one["display"]["summary"].as_str().unwrap().starts_with("Junkyard Dog"), "{one}");
-    // The show's poster is its first item's; said on the show's first episode, the others name it only.
+    // The show's poster is its first item's; its summary is said on the show's first episode only.
+    assert_eq!(one["display"]["show"]["poster"], format!("{}/services/img/wwf-superstars-s1", rig.base));
     let shown: Vec<_> = items.iter().filter(|item| item["name"] == "WWF Superstars").collect();
-    assert_eq!(shown[0]["display"]["show"]["poster"], format!("{}/services/img/wwf-superstars-s1", rig.base));
-    assert!(shown[1..].iter().all(|item| item["display"]["show"] == json!({"title": "WWF Superstars"})), "{shown:#?}");
+    assert!(shown[0]["display"]["show"]["summary"].is_string(), "{:#}", shown[0]);
+    assert!(shown[1..].iter().all(|item| item["display"]["show"].get("summary").is_none()), "{shown:#?}");
     assert_eq!(placement(by_id(items, "ia-wwf-superstars-january-5-1997")), ("WWF Superstars".into(), 1997, 105));
     assert_eq!(placement(by_id(items, "ia-1986-01-04-e-330-mid-south-wrestling")), ("Mid South Wrestling".into(), 1986, 104));
     assert_eq!(placement(by_id(items, "ia-nwa-georgia-championship-wrestling-february-28th-1982")), ("NWA Georgia Championship Wrestling".into(), 1982, 228));

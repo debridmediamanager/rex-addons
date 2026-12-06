@@ -10,6 +10,7 @@
 //! (subjects sexploitation and nudity, which only the most downloaded list leaves out),
 //! feature_films (a collection, not a film) and an identifier archive.org has no item for, which it
 //! answers `{}` with 200.
+use std::collections::HashMap;
 use std::net::{IpAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,19 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/internet-archive")
 }
 
+/// What archive.org answers for an identifier's metadata in place of its fixture, from the next
+/// request on: as it changes between two syncs.
+#[derive(Clone)]
+enum Served {
+    /// Another recording of the item, such as one with a file the uploader added since.
+    File(PathBuf),
+    /// A failure, as 503 when archive.org is busy.
+    Status(u16),
+    /// A recording padded with trailing whitespace to this many bytes, as large as archive.org's
+    /// answer for an item of tens of thousands of files.
+    Padded(PathBuf, usize),
+}
+
 struct Rig {
     /// The addon's name in the log, its own for each test.
     addon: String,
@@ -44,6 +58,7 @@ struct Rig {
     prober: Arc<Prober>,
     /// Each path and query the website was asked for.
     hits: Arc<Mutex<Vec<String>>>,
+    served: Arc<Mutex<HashMap<String, Served>>>,
     path: PathBuf,
 }
 
@@ -58,12 +73,32 @@ fn rig(name: &str) -> Option<Rig> {
     let server = tiny_http::Server::http("0.0.0.0:0").unwrap();
     let base = format!("http://{lan}:{}", server.server_addr().to_ip().unwrap().port());
     let hits: Arc<Mutex<Vec<String>>> = Arc::default();
-    let served = hits.clone();
+    let overrides: Arc<Mutex<HashMap<String, Served>>> = Arc::default();
+    let (logged, answers) = (hits.clone(), overrides.clone());
     std::thread::spawn(move || {
         for request in server.incoming_requests() {
             let url = request.url().to_string();
-            served.lock().unwrap().push(url.clone());
+            logged.lock().unwrap().push(url.clone());
             let path = url.split('?').next().unwrap_or("");
+            let id = path.strip_prefix("/metadata/").map(|id| percent_encoding::percent_decode_str(id).decode_utf8_lossy().into_owned());
+            let json = || tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
+            match id.and_then(|id| answers.lock().unwrap().get(&id).cloned()) {
+                Some(Served::File(file)) => {
+                    let _ = request.respond(tiny_http::Response::from_data(std::fs::read(file).unwrap()).with_header(json()));
+                    continue;
+                }
+                Some(Served::Status(code)) => {
+                    let _ = request.respond(tiny_http::Response::from_data(b"busy".to_vec()).with_status_code(code));
+                    continue;
+                }
+                Some(Served::Padded(file, size)) => {
+                    let mut body = std::fs::read(file).unwrap();
+                    body.resize(size.max(body.len()), b' ');
+                    let _ = request.respond(tiny_http::Response::from_data(body).with_header(json()));
+                    continue;
+                }
+                None => {}
+            }
             let file = if path == "/advancedsearch.php" {
                 Some(fixtures().join("advancedsearch-top2.json"))
             } else if let Some(id) = path.strip_prefix("/metadata/") {
@@ -93,6 +128,7 @@ fn rig(name: &str) -> Option<Rig> {
         storage: Arc::new(Storage::open(path.clone())),
         prober,
         hits,
+        served: overrides,
         path,
     })
 }
@@ -131,6 +167,15 @@ impl Rig {
 
     fn logged(&self) -> Vec<String> {
         crate::app::recent(&self.addon, 300).as_array().unwrap().iter().map(|line| line["line"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// archive.org answers `served` for `identifier` from now on; `None` is its fixture again.
+    fn serve(&self, identifier: &str, served: Option<Served>) {
+        let mut answers = self.served.lock().unwrap();
+        match served {
+            Some(served) => answers.insert(identifier.to_string(), served),
+            None => answers.remove(identifier),
+        };
     }
 
     fn hits(&self, prefix: &str) -> Vec<String> {
@@ -445,6 +490,8 @@ fn a_show_kept_as_a_film_by_an_older_version_becomes_its_episodes() {
     assert_eq!(items.len(), 56);
     assert!(!ids(items).contains(&"ia-Dragnet1951"));
     assert_eq!(rig.hits("/metadata/Dragnet1951").len(), 1);
+    // Picked before, so not asked back from a Plex deletion.
+    assert_eq!(answer["restore"], json!([]));
 }
 
 /// Weekly wrestling as archive.org has it: a season per year, numbered by month and day so a
@@ -463,9 +510,14 @@ fn dated_broadcasts_are_a_season_per_year() {
     assert_eq!(placement(wcw), ("WCW Pro Wrestling".into(), 1996, 106));
     assert_eq!((&wcw["display"]["title"], &wcw["display"]["date"]), (&json!("January 6, 1996"), &json!("1996-01-06")));
     assert_eq!(placement(by_id(&items, "ia-wcw.-pro.-wrestling.-complete_202406/WCW.Pro.Wrestling.12.29.96.mp4")), ("WCW Pro Wrestling".into(), 1996, 1229));
-    // An M4V original plays the MP4 archive.org made of it.
-    let nwa = by_id(&items, "ia-nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.mp4");
+    // An M4V original plays the MP4 archive.org made of it, and is named after the M4V.
+    let nwa = by_id(&items, "ia-nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.m4v");
     assert_eq!(placement(nwa), ("NWA Worldwide".into(), 1990, 127));
+    assert_eq!(nwa["path"], "internet-archive/nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.mp4");
+    assert_eq!(
+        rig.open("ia-nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.m4v").unwrap()["url"],
+        format!("{}/download/nwa.-wcw-.worldwide_complete/1990.01.27.NWA%2CWorldwide.mp4", rig.base)
+    );
     // A broadcast in two files is one episode in two parts.
     let halves: Vec<_> = ["1990.07.28.NWA.Worldwide(1).mp4", "1990.07.28.NWA.Worldwide(2).mp4"]
         .iter()
@@ -519,7 +571,11 @@ fn single_broadcasts_join_their_show() {
     assert_eq!(one["path"], "internet-archive/superstars11087/superstars11087.mp4");
     assert_eq!((&one["display"]["title"], &one["display"]["date"]), (&json!("January 10, 1987"), &json!("1987-01-10")));
     assert!(one["display"]["summary"].as_str().unwrap().starts_with("Junkyard Dog"), "{one}");
+    // The show's poster is its first item's; its summary is said on the show's first episode only.
     assert_eq!(one["display"]["show"]["poster"], format!("{}/services/img/wwf-superstars-s1", rig.base));
+    let shown: Vec<_> = items.iter().filter(|item| item["name"] == "WWF Superstars").collect();
+    assert!(shown[0]["display"]["show"]["summary"].is_string(), "{:#}", shown[0]);
+    assert!(shown[1..].iter().all(|item| item["display"]["show"].get("summary").is_none()), "{shown:#?}");
     assert_eq!(placement(by_id(items, "ia-wwf-superstars-january-5-1997")), ("WWF Superstars".into(), 1997, 105));
     assert_eq!(placement(by_id(items, "ia-1986-01-04-e-330-mid-south-wrestling")), ("Mid South Wrestling".into(), 1986, 104));
     assert_eq!(placement(by_id(items, "ia-nwa-georgia-championship-wrestling-february-28th-1982")), ("NWA Georgia Championship Wrestling".into(), 1982, 228));
@@ -533,7 +589,7 @@ fn an_episode_plays_the_mp4_archive_org_made_of_it() {
     let rig = rig!("avi");
     let items = rig.items(json!({"count": 0, "picks": ["hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405"]}));
     assert_eq!(items.len(), 8);
-    let third = by_id(&items, "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E03.mp4");
+    let third = by_id(&items, "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E03.avi");
     // The item title's spelling of the show its files name.
     assert_eq!(placement(third), ("Hulk Hogan's Celebrity Championship Wrestling".into(), 1, 3));
     assert_eq!(third["display"]["title"], "Episode 3");
@@ -585,7 +641,7 @@ fn a_download_link_picks_one_episode() {
         ids(&items),
         [
             "ia-Dragnet1951/Dragnet/Season 2/Dragnet (1951) - S02E07 - The Big .22 Rifle for Christmas.mp4",
-            "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4",
+            "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E02.avi",
         ]
     );
     assert_eq!(placement(&items[0]), ("Dragnet (1951)".into(), 2, 7));
@@ -635,4 +691,344 @@ fn episodes_are_remembered_with_their_show() {
     assert!(rig.inside("return storage.get('p:sep.-1995/SEP. 04, 1995.mp4') ?? null;").is_object());
     rig.items(json!({"count": 0, "picks": ["his_girl_friday"]}));
     assert!(rig.inside("return storage.get('p:sep.-1995/SEP. 04, 1995.mp4') ?? null;").is_null());
+}
+
+// Shows as archive.org has them in other uploads, recorded on 2026-12-06 and trimmed to a few files
+// each: Bonanza_pd (`Bonanza s01e19.mp4` beside `BonanzaS02e02.mp4`), theloneranger_201705
+// (`s01e03TheLoneRangersTriumph.mp4` among `s01e01_EntertheLoneRanger.mp4`), miss-marple-1984-92
+// (`S01Ep01 The Body in the Library (Part One).mp4`), wild-kratts-season-1-s-01-e-01-mom-of-a-croc
+// (`Wild Kratts Season 1_S01E01_Mom of a Croc.mp4`), TeleElxTeleNit (`2009/Mes10/09.10.30.TelenitViernes`,
+// year first, beside `2013/Mes05/13.05.20TelenitLunes`), doctor-who_202210 (`S21E12 - Resurrection of
+// the Daleks, Part Four.mkv` and `Part Three`) and total-drama-all-episodes (a folder per show of
+// `01. Total Drama Island - Episode 1 - ....mp4`, an alternative ending on an episode's number, the
+// same folder again under `Total Drama/`, and Total DramaRama's `001. Total DramaRama - S01E01 - ...`).
+
+/// A letter touching the number (BonanzaS02e02, s01e03TheLone...) and S01Ep01 are numbers too: on
+/// 1.3.0 they were unnumbered, in Specials or the whole item one film.
+#[test]
+fn episode_numbers_touching_letters_or_written_ep_are_read() {
+    let rig = rig!("touching");
+    let items = rig.items(json!({"count": 0, "picks": ["Bonanza_pd", "theloneranger_201705", "miss-marple-1984-92"]}));
+    assert_eq!(placement(by_id(&items, "ia-Bonanza_pd/BonanzaS02e02.mp4")), ("Bonanza".into(), 2, 2));
+    assert_eq!(placement(by_id(&items, "ia-Bonanza_pd/Bonanza s01e19.mp4")), ("Bonanza".into(), 1, 19));
+    let triumph = by_id(&items, "ia-theloneranger_201705/s01e03TheLoneRangersTriumph.mp4");
+    assert_eq!(placement(triumph), ("The Lone Ranger TV Show".into(), 1, 3));
+    assert_eq!(triumph["display"]["title"], "TheLoneRangersTriumph");
+    let marple = by_id(&items, "ia-miss-marple-1984-92/Agatha Christie's Miss Marple (1984 - 92)/01 The Body in the Library (1984)/S01Ep02 The Body in the Library (Part Two).mp4");
+    assert_eq!((marple["season"].as_i64(), marple["episode"].as_i64()), (Some(1), Some(2)));
+    assert!(items.iter().all(|item| item["kind"] == "episode" && item["season"] != 0), "{items:#?}");
+}
+
+/// `Wild Kratts Season 1_S01E01`: the season is not the show's name, so one show, not one a season.
+#[test]
+fn a_season_in_a_file_name_is_not_its_show() {
+    let rig = rig!("season-name");
+    let items = rig.items(json!({"count": 0, "picks": ["wild-kratts-season-1-s-01-e-01-mom-of-a-croc"]}));
+    assert_eq!(items.len(), 4);
+    assert!(items.iter().all(|item| item["name"] == "Wild Kratts"), "{items:#?}");
+    assert_eq!(placement(by_id(&items, "ia-wild-kratts-season-1-s-01-e-01-mom-of-a-croc/Wild Kratts Season 2_S02E01_Fireflies.mp4")), ("Wild Kratts".into(), 2, 1));
+}
+
+/// Dates in year folders (`2009/Mes10/09.10.30`) are year first: on 1.3.0, `13.05.20` made the item
+/// day first and 09.10.30 was October 9, 1930.
+#[test]
+fn year_folders_say_dates_are_year_first() {
+    let rig = rig!("year-first");
+    let items = rig.items(json!({"count": 0, "picks": ["TeleElxTeleNit"]}));
+    let first = by_id(&items, "ia-TeleElxTeleNit/2009/Mes10/09.10.30.TelenitViernes.flv");
+    assert_eq!((first["season"].as_i64(), first["episode"].as_i64()), (Some(2009), Some(1030)));
+    assert_eq!((&first["display"]["title"], &first["display"]["date"]), (&json!("October 30, 2009"), &json!("2009-10-30")));
+    let next = by_id(&items, "ia-TeleElxTeleNit/2009/Mes11/09.11.02.TelenitLunes.flv");
+    assert_eq!(next["display"]["date"], "2009-11-02");
+    // Without a folder to say so, day first as before.
+    assert_eq!(rig.inside("return numbering('AEW Saturday Night Dynamite 23-10-21', dateOrder(['AEW Saturday Night Dynamite 23-10-21']));")["date"], "2021-10-23");
+    assert_eq!(rig.inside("return numbering('WCW.Pro.Wrestling.01.06.96', dateOrder(['WCW.Pro.Wrestling.01.06.96']));")["date"], "1996-01-06");
+}
+
+/// Parts written as words (Part Three, Part Four) are in that order, not the file names'.
+#[test]
+fn parts_written_as_words_are_in_order() {
+    let rig = rig!("part-words");
+    let items = rig.items(json!({"count": 0, "picks": ["doctor-who_202210"]}));
+    let part = |file: &str| {
+        let item = by_id(&items, &format!("ia-doctor-who_202210/{file}"));
+        (placement(item), item["part"].as_i64())
+    };
+    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Three.mkv"), (("Doctor Who".into(), 21, 12), Some(1)));
+    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Four.mkv"), (("Doctor Who".into(), 21, 12), Some(2)));
+    assert_eq!(part("S21E11 - Resurrection of the Daleks, Part One.mkv"), (("Doctor Who".into(), 21, 11), Some(1)));
+}
+
+/// A folder per show, each file led by its index in the folder (`01. Total Drama Island - Episode
+/// 1 - ...`): each folder's show is its own, and no file is a part of another's episode. On 1.3.0 the
+/// index made `01 Total Drama Island` a show of every first file, and Total Drama Island, All Stars,
+/// Pahkitew Island, the Ridonculous Race, the copy under `Total Drama/` and DramaRama's S01E01
+/// were parts 1 to 7 of its S1E1. An alternative ending on an episode's number, and the copy in
+/// another folder, are versions of that episode, not parts of it.
+#[test]
+fn unrelated_files_are_not_parts_of_one_episode() {
+    let rig = rig!("total-drama");
+    let items = rig.items(json!({"count": 0, "picks": ["total-drama-all-episodes"]}));
+    assert_eq!(items.len(), 15);
+    assert!(items.iter().all(|item| item.get("part").is_none()), "{items:#?}");
+    let mut shows: Vec<_> = items.iter().map(|item| item["name"].as_str().unwrap()).collect();
+    shows.sort();
+    shows.dedup();
+    assert_eq!(shows, ["Total Drama Action", "Total Drama All Stars", "Total Drama Island", "Total Drama Pahkitew Island", "Total Drama Presents The Ridonculous Race", "Total DramaRama"]);
+    let id = |file: &str| format!("ia-total-drama-all-episodes/{file}");
+    assert_eq!(placement(by_id(&items, &id("05.01.Total Drama All Stars/01. Total Drama All Stars - Episode 1 - Heroes vs Villains.mp4"))), ("Total Drama All Stars".into(), 1, 1));
+    assert_eq!(placement(by_id(&items, &id("Total DramaRama/001. Total DramaRama - S01E01 - Venthalla.mp4"))), ("Total DramaRama".into(), 1, 1));
+    for file in ["01.Total Drama Island/26. Total Drama Island - Episode 26 - The Very Last Episode, Really!.mp4", "01.Total Drama Island/27. Total Drama Island - Episode 26 (alternative ending).mp4"] {
+        assert_eq!(placement(by_id(&items, &id(file))), ("Total Drama Island".into(), 1, 26));
+    }
+}
+
+/// A show's name may hold colons (Kolchak: The Night Stalker, the item's own title): the name ends
+/// at the last colon before the link. On 1.3.0 it ended at the first, so the show was `Kolchak`
+/// and `The`, `Night` and `Stalker:` were picks of their own.
+#[test]
+fn a_show_name_with_a_colon_is_one_name() {
+    let rig = rig!("colon");
+    let answer = rig.inside("return picksOf(['Kolchak: The Night Stalker: https://archive.org/details/KolchakTheNightStalker', 'Star Trek: The Original Series: Dragnet1951 superstars11087']);");
+    assert_eq!(
+        answer["picks"],
+        json!([
+            {"identifier": "KolchakTheNightStalker", "show": "Kolchak: The Night Stalker"},
+            {"identifier": "Dragnet1951", "show": "Star Trek: The Original Series"},
+            {"identifier": "superstars11087", "show": "Star Trek: The Original Series"},
+        ])
+    );
+    assert_eq!(answer["refused"], json!([]));
+    let answer = rig.answer(json!({"count": 0, "picks": ["Kolchak: The Night Stalker: https://archive.org/details/KolchakTheNightStalker"]})).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{items:#?}");
+    assert!(items.iter().all(|item| item["name"] == "Kolchak: The Night Stalker"), "{items:#?}");
+    assert_eq!(answer["warnings"], json!([]));
+}
+
+/// An episode's id names the file its uploader gave (an AVI), not the MP4 archive.org made of it,
+/// which may come later and changed the id on 1.3.0, losing its watch history. It plays the MP4.
+/// A person who synced it on 1.3.0 keeps the MP4's id it got then.
+#[test]
+fn an_episode_is_named_after_its_original_file() {
+    let rig = rig!("original");
+    const HULK: &str = "hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405";
+    let items = rig.items(json!({"count": 0, "picks": [HULK]}));
+    let second = by_id(&items, &format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.avi"));
+    assert_eq!(second["path"], format!("internet-archive/{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4"));
+    let mp4 = format!("{}/download/{HULK}/Hulk%20Hogans%20Celebrity%20Championship%20Wrestling%20S01E02.mp4", rig.base);
+    assert_eq!(rig.open(&format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.avi")).unwrap()["url"], mp4);
+    // An episode whose original is an MP4 is named as before.
+    let dragnet = rig.items(json!({"count": 0, "picks": ["Dragnet1951"]}));
+    by_id(&dragnet, "ia-Dragnet1951/Dragnet/Season 1/Dragnet (1951) - S01E01 - The Human Bomb.mp4");
+
+    // Kept by 1.3.0, named after the MP4: the MP4's id stays.
+    let upgraded = rig!("original-upgrade");
+    upgraded.inside(&format!(
+        "storage.set('m:{HULK}', {{rules: 3, key: '{HULK}', identifier: '{HULK}', file: 'Hulk Hogans Celebrity Championship Wrestling S01E01.mp4', title: \"Hulk Hogan's Celebrity Championship Wrestling\", series: true, \
+         episodes: [{{key: '{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4', file: 'Hulk Hogans Celebrity Championship Wrestling S01E02.mp4', numbered: true, season: 1, episode: 2, show: \"Hulk Hogan's Celebrity Championship Wrestling\", title: 'Episode 2'}}]}}); \
+         storage.set('brought', ['{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4']); storage.set('listed', ['{HULK}', '{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4']); return null;"
+    ));
+    let items = upgraded.items(json!({"count": 0, "picks": [HULK]}));
+    let kept = by_id(&items, &format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4"));
+    assert_eq!(kept["path"], format!("internet-archive/{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4"));
+    by_id(&items, &format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E03.avi"));
+    assert_eq!(upgraded.open(&format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4")).unwrap()["url"], mp4.replace(&rig.base, &upgraded.base));
+}
+
+/// archive.org failing for a pick it answered before leaves what it brought: on 1.3.0 Dragnet's
+/// 56 episodes left rex for the five minutes until the next try, and that sync asked them all
+/// back, bringing back any the person had deleted in a Plex app. Only a pick the person typed again
+/// is asked back.
+#[test]
+fn a_pick_archive_org_fails_on_keeps_its_titles() {
+    let rig = rig!("keep-titles");
+    let config = json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]});
+    let first = rig.answer(config.clone()).unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 57);
+    assert_eq!(first["restore"].as_array().unwrap().len(), 57);
+    rig.serve("Dragnet1951", Some(Served::Status(503)));
+    // Kept by an older version of the rules: this sync asks archive.org again, and it fails.
+    rig.inside("const m = storage.get('m:Dragnet1951'); storage.set('m:Dragnet1951', {...m, rules: 1}); return null;");
+    let failing = rig.answer(config.clone()).unwrap();
+    assert_eq!(failing["warnings"], json!(["Dragnet1951: archive.org answered 503 for Dragnet1951; tried again in 5 minutes"]));
+    assert_eq!(failing["sync_again_in"], 300);
+    assert_eq!(failing["items"].as_array().unwrap().len(), 57, "{:#?}", ids(failing["items"].as_array().unwrap()));
+    assert_eq!(failing["restore"], json!([]));
+    rig.serve("Dragnet1951", None);
+    let back = rig.answer(config).unwrap();
+    assert_eq!(back["items"].as_array().unwrap().len(), 57);
+    assert_eq!(back["restore"], json!([]));
+    // Typed again after it was taken out, it is asked back.
+    rig.answer(json!({"count": 0, "picks": ["his_girl_friday"]})).unwrap();
+    let again = rig.answer(json!({"count": 0, "picks": ["his_girl_friday", "Dragnet1951"]})).unwrap();
+    assert_eq!(again["restore"].as_array().unwrap().len(), 56);
+}
+
+/// A show's item is read again a day after it was read, so an episode its uploader adds arrives;
+/// the episodes it had keep their ids and numbers. On 1.3.0 a pick, once read, was never read again.
+/// `later/KolchakTheNightStalker.json` is the same recording with a fourth episode (Firefall) the
+/// trimmed one leaves out, as the item was before its uploader added it.
+#[test]
+fn a_show_is_read_again_for_its_new_episodes() {
+    let rig = rig!("reread");
+    let config = json!({"count": 0, "picks": ["Kolchak: The Night Stalker: KolchakTheNightStalker"]});
+    let before = rig.items(config.clone());
+    assert_eq!(before.len(), 3);
+    rig.serve("KolchakTheNightStalker", Some(Served::File(fixtures().join("later/KolchakTheNightStalker.json"))));
+    // Read less than a day ago: not read again.
+    assert_eq!(rig.items(config.clone()).len(), 3);
+    assert_eq!(rig.hits("/metadata/KolchakTheNightStalker").len(), 1);
+    rig.inside("const m = storage.get('m:KolchakTheNightStalker'); storage.set('m:KolchakTheNightStalker', {...m, read: m.read - 20 * 3600}); return null;");
+    let answer = rig.answer(config).unwrap();
+    let after = answer["items"].as_array().unwrap();
+    assert_eq!(rig.hits("/metadata/KolchakTheNightStalker").len(), 2);
+    assert_eq!(after.len(), 4);
+    for item in &before {
+        assert_eq!(placement(by_id(after, item["id"].as_str().unwrap())), placement(item));
+    }
+    let firefall = by_id(after, "ia-KolchakTheNightStalker/Firefall/avi/KOLCHAK_DISC2/KOLCHAK_DISC2.Title5.avi");
+    assert_eq!(placement(firefall), ("Kolchak: The Night Stalker".into(), 1, 4));
+    // New, not asked for again: nothing to bring back.
+    assert_eq!(answer["restore"], json!([]));
+}
+
+/// Unnumbered episodes keep the numbers they were first given: on 1.3.0 they were numbered in the
+/// order picked at each sync, so moving a pick, taking one out or one failing renumbered the rest.
+#[test]
+fn unnumbered_episodes_keep_their_numbers() {
+    let rig = rig!("numbers");
+    let prime = "Late Night: https://archive.org/details/Prime-Time-Wrestling-Sept-1989";
+    let kolchak = "Late Night: https://archive.org/details/KolchakTheNightStalker";
+    let spots = |picks: Json| -> Vec<(String, i64)> {
+        let mut spots: Vec<_> = rig.items(json!({"count": 0, "picks": picks})).iter().map(|item| (item["id"].as_str().unwrap().to_string(), item["episode"].as_i64().unwrap())).collect();
+        spots.sort();
+        spots
+    };
+    let first = spots(json!([prime, kolchak]));
+    assert_eq!(first.len(), 7);
+    assert_eq!(
+        first.iter().map(|(_, number)| *number).collect::<Vec<_>>(),
+        // Kolchak's three, then Prime Time's four, by id.
+        [5, 6, 7, 1, 2, 3, 4]
+    );
+    assert_eq!(spots(json!([kolchak, prime])), first);
+    assert_eq!(spots(json!([kolchak])), first[..3]);
+}
+
+/// An item whose metadata is over the 16 MB an addon may read (2015BaseballJune: 73,484 files,
+/// 24,474,064 bytes) is left out with a warning, and looked at again a week later, not tried
+/// every five minutes forever as on 1.3.0. Its recording is trimmed to one file and served padded
+/// with whitespace to its real size.
+#[test]
+fn a_pick_too_big_to_read_is_left_out_for_a_week() {
+    let rig = rig!("too-big");
+    rig.serve("2015BaseballJune", Some(Served::Padded(fixtures().join("metadata/2015BaseballJune.json"), 24_474_064)));
+    let config = json!({"count": 0, "picks": ["2015BaseballJune", "NightOfTheLivingDeadTrailer"]});
+    let warning = json!(["2015BaseballJune: archive.org's list of its files is over 16 MB, more than an addon may read, left out; looked at again in 7 days"]);
+    let answer = rig.answer(config.clone()).unwrap();
+    assert_eq!(ids(answer["items"].as_array().unwrap()), ["ia-NightOfTheLivingDeadTrailer"]);
+    assert_eq!(answer["warnings"], warning);
+    assert!(answer.get("sync_again_in").is_none(), "{answer}");
+    let again = rig.answer(config.clone()).unwrap();
+    assert_eq!(again["warnings"], warning);
+    assert_eq!(rig.hits("/metadata/2015BaseballJune").len(), 1);
+    // A week on, looked at again: smaller now, it is picked.
+    rig.serve("2015BaseballJune", None);
+    rig.inside("const m = storage.get('m:2015BaseballJune'); storage.set('m:2015BaseballJune', {...m, read: m.read - 7 * 86400}); return null;");
+    let later = rig.answer(config).unwrap();
+    assert_eq!(rig.hits("/metadata/2015BaseballJune").len(), 2);
+    assert_eq!(ids(later["items"].as_array().unwrap()), ["ia-2015BaseballJune", "ia-NightOfTheLivingDeadTrailer"]);
+}
+
+/// What ffprobe() answered for Bonanza_pd's MP4 (2,750 bytes of JSON, as most are), as storage
+/// keeps a probe.
+fn probe() -> Json {
+    serde_json::from_slice(&std::fs::read(fixtures().join("probe-Bonanza_pd.json")).unwrap()).unwrap()
+}
+
+/// A storage near its 16 MB, as a few hundred shows' probes make it: what does not fit is not
+/// kept, with a warning, and the sync works. On 1.3.0 storing the pick threw, so the pick was
+/// "tried again in 5 minutes" forever and its titles left rex. A stand-in for 5,800 real probes:
+/// each of Dragnet's 56 episodes' kept probe is the real one padded until storage is full.
+#[test]
+fn a_full_storage_leaves_things_unkept_not_the_sync_failed() {
+    let rig = rig!("full");
+    rig.items(json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]}));
+    // Each episode's probe padded until storage is full to the last few hundred bytes.
+    let probe = probe();
+    let filled = rig.inside(&format!(
+        "const probe = {probe}; const keys = storage.get('m:Dragnet1951').episodes.map((e) => `p:${{e.key}}`); \
+         for (const key of storage.keys()) if (key !== 'asked') storage.delete(key); \
+         const fits = (key, size) => {{ try {{ storage.set(key, {{...probe, padding: 'x'.repeat(size)}}); return true; }} catch (e) {{ return false; }} }}; \
+         for (const key of keys) {{ let low = 0, high = 300000; if (!fits(key, low)) break; \
+           while (high - low > 64) {{ const mid = (low + high) >> 1; if (fits(key, mid)) low = mid; else high = mid; }} fits(key, low); }} \
+         return storage.keys('p:').length;"
+    ));
+    assert!(filled.as_i64().unwrap() >= 50, "{filled}");
+    let answer = rig.answer(json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]})).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 57, "{answer:#}");
+    assert!(answer.get("sync_again_in").is_none(), "{answer:#}");
+    let warnings = answer["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert!(warnings[0].as_str().unwrap().starts_with("storage is full"), "{warnings:#?}");
+    // What the next sync needs is kept, and it works as well.
+    assert_eq!(rig.inside("return storage.get('asked');"), json!(["Dragnet1951", "his_girl_friday"]));
+    assert_eq!(rig.items(json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]})).len(), 57);
+}
+
+/// More episodes than fit in an addon's 64 MB are cut, with a warning, and the probes an answer
+/// carries are capped too, rather than the sync failing as 120 shows' 11,737 episodes did on 1.3.0
+/// (scaled: wwf-1999-complete-collection's 240 episodes against a cap of 100, and 60 kB of probes).
+#[test]
+fn a_large_pick_set_is_cut_with_a_warning() {
+    let rig = rig!("large");
+    let source = rig.source().replace("const MAX_EPISODES = 12000;", "const MAX_EPISODES = 100;").replace("const PROBES_IN_ANSWER = 4 << 20;", "const PROBES_IN_ANSWER = 60000;");
+    let probe = probe();
+    rig.inside(&format!("const probe = {probe}; for (const key of ['1999-01-04 WWF RAW is WAR', '1999-01-11 WWF RAW is WAR']) storage.set(`p:wwf-1999-complete-collection/${{key}}.mp4`, probe); return null;"));
+    let answer = rig.run(&source, "items", &[json!({"config": {"count": 0, "picks": ["wwf-1999-complete-collection"]}})]).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 100);
+    assert_eq!(answer["warnings"], json!(["only the first 100 of the 240 episodes picked are synced: more do not fit in the memory an addon has"]));
+    let probed = items.iter().filter(|item| item.get("media_info").is_some()).count();
+    assert!(probed >= 1 && probed <= 22, "{probed} titles carry a probe");
+}
+
+/// thomas-and-friends-the-complete-series-uk (recorded 2026-12-06, trimmed to six files): most files
+/// name no show (`001. [S01.E01] - Edward and Gordon`), a few are its spin-off (`184. J&P Ep02 - ...`).
+/// Those name no show, so they are the item's own, Thomas & Friends, not J&P's, which leaving the
+/// index out of `184. J&P` had made the only show named twice. `S12 Ep06` is season 12, and a
+/// possessive is no season (`Blake's 7`).
+#[test]
+fn files_naming_no_show_are_the_items_own() {
+    let rig = rig!("spin-off");
+    let items = rig.items(json!({"count": 0, "picks": ["thomas-and-friends-the-complete-series-uk"]}));
+    let id = |file: &str| format!("ia-thomas-and-friends-the-complete-series-uk/{file}");
+    assert_eq!(placement(by_id(&items, &id("001. [S01.E01] - Edward and Gordon.mpg"))), ("Thomas & Friends™ - The Series".into(), 1, 1));
+    assert_eq!(placement(by_id(&items, &id("307. S12 Ep06 - Heave Ho Thomas!.mp4"))), ("Thomas & Friends™ - The Series".into(), 12, 6));
+    assert_eq!(placement(by_id(&items, &id("184. J&P Ep02 - Thomas' Trusty Friends.mpg"))), ("J&P".into(), 1, 2));
+    assert!(items.iter().all(|item| item.get("part").is_none()), "{items:#?}");
+    assert_eq!(rig.inside("return numbering(\"Blake's 7 S01E01 The Way Back\", false);")["show"], "Blake's 7");
+}
+
+/// An item of one video that grows: its video keeps the item's id it had (and its watch history)
+/// and plays itself, not the best of the item's videos, which open() played for an id with no file
+/// in it. `one/KolchakTheNightStalker.json` is the recording trimmed to Chopper; Bad Medicine is the
+/// best of the four in `later/`.
+#[test]
+fn an_item_that_grows_keeps_its_first_video_playing() {
+    let rig = rig!("grows");
+    let config = json!({"count": 0, "picks": ["Kolchak: The Night Stalker: KolchakTheNightStalker"]});
+    rig.serve("KolchakTheNightStalker", Some(Served::File(fixtures().join("one/KolchakTheNightStalker.json"))));
+    assert_eq!(ids(&rig.items(config.clone())), ["ia-KolchakTheNightStalker"]);
+    let chopper = format!("{}/download/KolchakTheNightStalker/Chopper/avi/KOLCHAK_DISC4/KOLCHAK_DISC4.Title7.mp4", rig.base);
+    assert_eq!(rig.open("ia-KolchakTheNightStalker").unwrap()["url"], chopper);
+    rig.serve("KolchakTheNightStalker", Some(Served::File(fixtures().join("later/KolchakTheNightStalker.json"))));
+    rig.inside("const m = storage.get('m:KolchakTheNightStalker'); storage.set('m:KolchakTheNightStalker', {...m, read: m.read - 20 * 3600}); return null;");
+    let items = rig.items(config);
+    assert_eq!(items.len(), 4);
+    assert_eq!(by_id(&items, "ia-KolchakTheNightStalker")["path"], "internet-archive/KolchakTheNightStalker/KolchakTheNightStalker.mp4");
+    assert_eq!(rig.open("ia-KolchakTheNightStalker").unwrap()["url"], chopper);
+    by_id(&items, "ia-KolchakTheNightStalker/Bad Medicine/avi/KOLCHAK_DISC2/Bad Medicine.avi");
 }

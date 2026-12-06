@@ -49,9 +49,11 @@ A film you pick may be from any year and needn't be in Feature Films, be marked 
 pass the filter above: you chose it. It must only exist on archive.org, be a film (archive.org calls
 it a movies item) and have a video file to play; an item of several videos plays its best one. One
 that isn't, or that archive.org has taken down, is left out, and the app shows why with the
-addon's last sync. When archive.org doesn't answer for one, it is tried again five minutes later.
-A film you deleted in a Plex app comes back when you take it out of your list, save, put it back
-and save again. With 0 most downloaded films and none of your own that can play, the sync fails
+addon's last sync. When archive.org doesn't answer for one, it is tried again five minutes later,
+and what it brought before stays meanwhile. An item whose list of files is over 16 MB (tens of
+thousands of files) is more than an addon may read: it is left out, and looked at again a week
+later. A film or show you deleted in a Plex app comes back when you take it out of your list, save,
+put it back and save again; nothing else brings it back. With 0 most downloaded films and none of your own that can play, the sync fails
 saying so, and the films from before stay.
 
 #### Shows
@@ -59,14 +61,17 @@ saying so, and the films from before stay.
 An item you pick is a show when its videos are episodes, and each of its videos then goes to your
 TV library as an episode, under the show's name:
 
-- **Numbered**: names like `Dragnet (1951) - S01E01 - The Human Bomb.mp4` (also `1x01`,
-  `Episode 12`, `Ep 314`) put each on its season and number, titled with what follows the number.
-  So `https://archive.org/details/Dragnet1951` brings Dragnet (1951) in eight seasons.
+- **Numbered**: names like `Dragnet (1951) - S01E01 - The Human Bomb.mp4` (also `S01Ep01`,
+  `BonanzaS02e02`, `1x01`, `Episode 12`, `Ep 314`) put each on its season and number, titled with
+  what follows the number. So `https://archive.org/details/Dragnet1951` brings Dragnet (1951) in
+  eight seasons. A season (`Wild Kratts Season 1_S01E01`) or a file's index in its folder
+  (`01. Total Drama Island - Episode 1`) is not part of the show's name.
 - **Dated**, as most TV wrestling on archive.org is: names like `WCW.Pro.Wrestling.01.06.96.mp4`,
   `1997-01-06.mp4` or `SEP. 04, 1995.mp4` make a season of each year, each episode numbered by its
   month and day (January 6 is episode 106, December 29 episode 1229) and titled with its air date.
   A broadcast keeps its number whatever else you add. A date like `01.06.96` is month first, unless
-  one of the item's dates can only be day first (`23-10-21`).
+  one of the item's dates can only be day first (`23-10-21`), or the item files its dates in
+  folders by year that only year first agrees with (`2009/09.10.30` is October 30, 2009).
 - **One episode an item**, such as `https://archive.org/details/superstars11087` (WWF Superstars
   1-10-1987): an item of one video whose title or file name numbers or dates it is that episode of
   the show its title names without the date. It joins the other episodes of that show, from any
@@ -75,8 +80,10 @@ TV library as an episode, under the show's name:
 - An item that holds several shows, each named in its files (`1999-01-04 WWF RAW is WAR.mp4`,
   `1999-01-03 Sunday Night HeAT.mp4`), is each of those shows. A file whose name no other file
   shares, such as a pay-per-view, goes on the item's biggest show.
-- A broadcast in two files (`...(1).mp4`, `...(2).mp4`) is one episode in two parts, played one
-  after the other.
+- A broadcast in two files of one folder that each say which part they are (`...(1).mp4`,
+  `...(2).mp4`, `Part One`, `Part 2`) is one episode in two parts, played one after the other.
+  Other files on one number, such as an alternative ending or a copy in another folder, are
+  versions of that episode.
 
 The show's name is what the files say, in the item title's spelling when it is the same name, else
 the item's title without its years and dates. To give a show your own name, to put items in one show
@@ -88,11 +95,20 @@ name and a colon:
 WWF Superstars: https://archive.org/details/superstars11087
 WWF Superstars: https://archive.org/details/wwf-superstars-january-5-1997
 Prime Time Wrestling: https://archive.org/details/Prime-Time-Wrestling-Sept-1989
+Kolchak: The Night Stalker: https://archive.org/details/KolchakTheNightStalker
 ```
 
-Every link on that line, separated by spaces, goes to that show (commas would split the line). Videos with no number or date are numbered 1, 2, 3 in
-the order you list the items and, within an item, of their file names: as season 1 in a show with
-none numbered, else in its Specials (season 0). archive.org doesn't say which show an item is in TMDB or
+The name ends at the last colon before the first link, so it may hold colons of its own. Every
+link on that line, separated by spaces, goes to that show (commas would split the line). Videos
+with no number or date are numbered 1, 2, 3 in the order you first list the items and, within an
+item, of their file names: as season 1 in a show with none numbered, else in its Specials (season
+0). Each keeps its number from then on, whatever you add, move or take out.
+
+A show's item is read again each day, so episodes added to it on archive.org arrive. An episode
+keeps its place, and its watch history, whatever archive.org adds: it is named after the file its
+uploader gave, not the MP4 archive.org makes of it (which is what plays). At most 12,000 episodes
+are synced, all your shows together, as more don't fit in the memory an addon has; the app says so
+when some are left out. archive.org doesn't say which show an item is in TMDB or
 IMDb, so Plex shows these with archive.org's names and pictures; to have Plex name them, use
 **Fix Match** on the show in a Plex app.
 

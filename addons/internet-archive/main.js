@@ -40,6 +40,11 @@ const RETRY_PICKS = 300;
 // A show's item is read again this long (seconds) after it was read, so episodes its uploader adds
 // arrive: at the daily sync, a little less than a day leaving room for a sync that ran late.
 const REREAD_SHOWS = 20 * 3600;
+// An item whose metadata is more than an addon may read (16 MB: tens of thousands of files) is
+// left out, and only looked at again this long (seconds) after: it is not going to shrink by the
+// next sync, and each try reads 16 MB from archive.org.
+const RECHECK_TOO_BIG = 7 * 86400;
+const TOO_BIG = "archive.org's list of its files is over 16 MB, more than an addon may read";
 
 const VIDEO = /\.(mp4|m4v|mkv|webm|ogv|mpeg|mpg|avi|mov)$/i;
 
@@ -401,7 +406,10 @@ async function pickOf({ identifier, file: named, show }) {
   const asked = named ? `${identifier}/${named}` : identifier;
   const known = storage.get(`m:${asked}`);
   const now = Math.floor(Date.now() / 1000);
-  if (known?.rules === PICK_RULES && !((show || known.series) && now - (known.read ?? 0) >= REREAD_SHOWS)) return known;
+  if (known?.rules === PICK_RULES) {
+    const age = now - (known.read ?? 0);
+    if (known.skip ? age < RECHECK_TOO_BIG : !((show || known.series) && age >= REREAD_SHOWS)) return known;
+  }
   const metadata = await metadataOf(identifier);
   const about = metadata.metadata;
   if (metadata.is_dark) return { skip: "archive.org has taken it down" };
@@ -643,15 +651,25 @@ export default {
       try {
         pick = await pickOf(asked);
       } catch (error) {
-        warn(`${typed}: ${error.message}; tried again in ${RETRY_PICKS / 60} minutes`);
-        failed = true;
-        // What it brought before stays until archive.org answers again: dropped, it would come
-        // back as new, and bring back what the person deleted in a Plex app.
-        pick = storage.get(`m:${typed}`);
-        if (!pick || pick.skip) continue;
+        const before = storage.get(`m:${typed}`);
+        if (/over 16 MB/.test(error.message)) {
+          // Not tried again each sync: what it brought before stays, until it is looked at again.
+          const now = Math.floor(Date.now() / 1000);
+          storage.set(`m:${typed}`, before && !before.skip ? { ...before, rules: PICK_RULES, read: now + RECHECK_TOO_BIG - REREAD_SHOWS } : { rules: PICK_RULES, skip: TOO_BIG, read: now });
+          pick = before && !before.skip ? before : { skip: TOO_BIG };
+          warn(`${typed}: ${TOO_BIG}, left out; looked at again in ${RECHECK_TOO_BIG / 86400} days`);
+          if (pick.skip) continue;
+        } else {
+          warn(`${typed}: ${error.message}; tried again in ${RETRY_PICKS / 60} minutes`);
+          failed = true;
+          // What it brought before stays until archive.org answers again: dropped, it would come
+          // back as new, and bring back what the person deleted in a Plex app.
+          pick = before;
+          if (!pick || pick.skip) continue;
+        }
       }
       if (pick.skip) {
-        warn(`${typed}: ${pick.skip}, left out`);
+        warn(pick.skip === TOO_BIG ? `${typed}: ${TOO_BIG}, left out; looked at again in ${RECHECK_TOO_BIG / 86400} days` : `${typed}: ${pick.skip}, left out`);
         continue;
       }
       kept.add(pick.key);

@@ -911,3 +911,28 @@ fn unnumbered_episodes_keep_their_numbers() {
     assert_eq!(spots(json!([kolchak, prime])), first);
     assert_eq!(spots(json!([kolchak])), first[..3]);
 }
+
+/// An item whose metadata is over the 16 MB an addon may read (2015BaseballJune: 73,484 files,
+/// 24,474,064 bytes) is left out with a warning, and looked at again a week later, not tried
+/// every five minutes forever as on 1.3.0. Its recording is trimmed to one file and served padded
+/// with whitespace to its real size.
+#[test]
+fn a_pick_too_big_to_read_is_left_out_for_a_week() {
+    let rig = rig!("too-big");
+    rig.serve("2015BaseballJune", Some(Served::Padded(fixtures().join("metadata/2015BaseballJune.json"), 24_474_064)));
+    let config = json!({"count": 0, "picks": ["2015BaseballJune", "NightOfTheLivingDeadTrailer"]});
+    let warning = json!(["2015BaseballJune: archive.org's list of its files is over 16 MB, more than an addon may read, left out; looked at again in 7 days"]);
+    let answer = rig.answer(config.clone()).unwrap();
+    assert_eq!(ids(answer["items"].as_array().unwrap()), ["ia-NightOfTheLivingDeadTrailer"]);
+    assert_eq!(answer["warnings"], warning);
+    assert!(answer.get("sync_again_in").is_none(), "{answer}");
+    let again = rig.answer(config.clone()).unwrap();
+    assert_eq!(again["warnings"], warning);
+    assert_eq!(rig.hits("/metadata/2015BaseballJune").len(), 1);
+    // A week on, looked at again: smaller now, it is picked.
+    rig.serve("2015BaseballJune", None);
+    rig.inside("const m = storage.get('m:2015BaseballJune'); storage.set('m:2015BaseballJune', {...m, read: m.read - 7 * 86400}); return null;");
+    let later = rig.answer(config).unwrap();
+    assert_eq!(rig.hits("/metadata/2015BaseballJune").len(), 2);
+    assert_eq!(ids(later["items"].as_array().unwrap()), ["ia-2015BaseballJune", "ia-NightOfTheLivingDeadTrailer"]);
+}

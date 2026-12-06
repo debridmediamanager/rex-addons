@@ -993,3 +993,20 @@ fn a_large_pick_set_is_cut_with_a_warning() {
     let probed = items.iter().filter(|item| item.get("media_info").is_some()).count();
     assert!(probed >= 1 && probed <= 22, "{probed} titles carry a probe");
 }
+
+/// thomas-and-friends-the-complete-series-uk (recorded 2026-12-06, trimmed to six files): most files
+/// name no show (`001. [S01.E01] - Edward and Gordon`), a few are its spin-off (`184. J&P Ep02 - ...`).
+/// Those name no show, so they are the item's own, Thomas & Friends, not J&P's, which leaving the
+/// index out of `184. J&P` had made the only show named twice. `S12 Ep06` is season 12, and a
+/// possessive is no season (`Blake's 7`).
+#[test]
+fn files_naming_no_show_are_the_items_own() {
+    let rig = rig!("spin-off");
+    let items = rig.items(json!({"count": 0, "picks": ["thomas-and-friends-the-complete-series-uk"]}));
+    let id = |file: &str| format!("ia-thomas-and-friends-the-complete-series-uk/{file}");
+    assert_eq!(placement(by_id(&items, &id("001. [S01.E01] - Edward and Gordon.mpg"))), ("Thomas & Friends™ - The Series".into(), 1, 1));
+    assert_eq!(placement(by_id(&items, &id("307. S12 Ep06 - Heave Ho Thomas!.mp4"))), ("Thomas & Friends™ - The Series".into(), 12, 6));
+    assert_eq!(placement(by_id(&items, &id("184. J&P Ep02 - Thomas' Trusty Friends.mpg"))), ("J&P".into(), 1, 2));
+    assert!(items.iter().all(|item| item.get("part").is_none()), "{items:#?}");
+    assert_eq!(rig.inside("return numbering(\"Blake's 7 S01E01 The Way Back\", false);")["show"], "Blake's 7");
+}

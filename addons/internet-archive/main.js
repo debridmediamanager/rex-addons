@@ -138,6 +138,9 @@ const EPISODE = new RegExp(`${B}(?:episode|ep)\\.?\\s*#?\\s*(\\d{1,4})${A}`, "i"
 const E_NUMBER = new RegExp(`${B}E ?(\\d{2,4})${A}`);
 // A season alone, as in an item titled WWF Superstars S1: no number, but not the show's name.
 const SEASON = new RegExp(`${B}(?:season|s) ?\\d{1,2}${A}`, "gi");
+// The word, before an episode's number (Wild Kratts Season 1_S01E01): S alone there is a name's own
+// (Blake's 7 S01E01).
+const SEASON_WORD = new RegExp(`${B}season ?\\d{1,2}${A}`, "gi");
 // Dates: 1990.01.06, 1997-01-06, 2002 01 14; January 5, 1997, SEP. 04, 1995, February 28th 1982;
 // 9 January 1987; and 01.06.96, 1-10-87, 1-10-1987, month first unless an item's own dates say
 // otherwise: day first (23-10-21), or year first (09.10.30 in a folder 2009).
@@ -247,7 +250,7 @@ function numbering(name, order) {
   const text = String(name).replace(/_/g, " ");
   // The show before a number: its season and a leading index left out (Wild Kratts Season 1_S01E01,
   // 01. Total Drama Island - Episode 1).
-  const showIn = (part) => tidy(String(part).replace(INDEX, " ").replace(SEASON, " "));
+  const showIn = (part, season = SEASON_WORD) => tidy(String(part).replace(INDEX, " ").replace(season, " "));
   const cut = (...matches) => {
     let left = text;
     for (const match of matches.filter(Boolean).sort((a, b) => b.index - a.index)) left = `${left.slice(0, match.index)} ${left.slice(match.index + match[0].length)}`;
@@ -270,7 +273,7 @@ function numbering(name, order) {
   }
   if (date) {
     const left = cut(dated.match, ep).replace(MONTH_YEAR, " ");
-    return { numbered: true, season: date.year, episode: date.month * 100 + date.day, date: date.iso, show: showIn(left), title: spoken(date) };
+    return { numbered: true, season: date.year, episode: date.month * 100 + date.day, date: date.iso, show: showIn(left, SEASON), title: spoken(date) };
   }
   if (ep) {
     return { numbered: true, season: 1, episode: Number(ep[1]), show: showIn(text.slice(0, ep.index)), title: tidy(text.slice(ep.index + ep[0].length)) || `Episode ${Number(ep[1])}` };
@@ -363,9 +366,14 @@ function episodesOf(metadata, identifier, title) {
     return [...entry.spellings.entries()].sort((a, b) => b[1] - a[1])[0][0];
   };
   const main = (ranked.length && (single || ranked[0][1].count > 1) ? spelling(...ranked[0]) : titled) || tidy(identifier) || identifier;
+  // A numbered file that names no show is on the item's own: the show most files name when that
+  // is at least half of the numbered ones, else the item title's (Thomas & Friends' `001. [S01.E01]
+  // - Edward and Gordon`, beside 26 files of its spin-off `184. J&P Ep02 - ...`, is Thomas & Friends).
+  const numberedCount = episodes.filter((episode) => episode.numbered).length;
+  const unnamed = ranked.length && ranked[0][1].count * 2 >= numberedCount ? main : titled || main;
   for (const episode of episodes) {
     const entry = episode.show && counts.get(showKey(episode.show));
-    episode.show = entry && (single || entry.count > 1) ? spelling(showKey(episode.show), entry) : main;
+    episode.show = entry && (single || entry.count > 1) ? spelling(showKey(episode.show), entry) : episode.show || !episode.numbered ? main : unnamed;
   }
   const numbered = episodes.filter((episode) => episode.numbered).length;
   const series = single ? numbered === 1 && Boolean(episodes[0].show) : numbered >= 2;

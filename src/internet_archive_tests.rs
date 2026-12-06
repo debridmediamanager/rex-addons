@@ -10,6 +10,7 @@
 //! (subjects sexploitation and nudity, which only the most downloaded list leaves out),
 //! feature_films (a collection, not a film) and an identifier archive.org has no item for, which it
 //! answers `{}` with 200.
+use std::collections::HashMap;
 use std::net::{IpAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,19 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/internet-archive")
 }
 
+/// What archive.org answers for an identifier's metadata in place of its fixture, from the next
+/// request on: as it changes between two syncs.
+#[derive(Clone)]
+enum Served {
+    /// Another recording of the item, such as one with a file the uploader added since.
+    File(PathBuf),
+    /// A failure, as 503 when archive.org is busy.
+    Status(u16),
+    /// A recording padded with trailing whitespace to this many bytes, as large as archive.org's
+    /// answer for an item of tens of thousands of files.
+    Padded(PathBuf, usize),
+}
+
 struct Rig {
     /// The addon's name in the log, its own for each test.
     addon: String,
@@ -44,6 +58,7 @@ struct Rig {
     prober: Arc<Prober>,
     /// Each path and query the website was asked for.
     hits: Arc<Mutex<Vec<String>>>,
+    served: Arc<Mutex<HashMap<String, Served>>>,
     path: PathBuf,
 }
 
@@ -58,12 +73,32 @@ fn rig(name: &str) -> Option<Rig> {
     let server = tiny_http::Server::http("0.0.0.0:0").unwrap();
     let base = format!("http://{lan}:{}", server.server_addr().to_ip().unwrap().port());
     let hits: Arc<Mutex<Vec<String>>> = Arc::default();
-    let served = hits.clone();
+    let overrides: Arc<Mutex<HashMap<String, Served>>> = Arc::default();
+    let (logged, answers) = (hits.clone(), overrides.clone());
     std::thread::spawn(move || {
         for request in server.incoming_requests() {
             let url = request.url().to_string();
-            served.lock().unwrap().push(url.clone());
+            logged.lock().unwrap().push(url.clone());
             let path = url.split('?').next().unwrap_or("");
+            let id = path.strip_prefix("/metadata/").map(|id| percent_encoding::percent_decode_str(id).decode_utf8_lossy().into_owned());
+            let json = || tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
+            match id.and_then(|id| answers.lock().unwrap().get(&id).cloned()) {
+                Some(Served::File(file)) => {
+                    let _ = request.respond(tiny_http::Response::from_data(std::fs::read(file).unwrap()).with_header(json()));
+                    continue;
+                }
+                Some(Served::Status(code)) => {
+                    let _ = request.respond(tiny_http::Response::from_data(b"busy".to_vec()).with_status_code(code));
+                    continue;
+                }
+                Some(Served::Padded(file, size)) => {
+                    let mut body = std::fs::read(file).unwrap();
+                    body.resize(size.max(body.len()), b' ');
+                    let _ = request.respond(tiny_http::Response::from_data(body).with_header(json()));
+                    continue;
+                }
+                None => {}
+            }
             let file = if path == "/advancedsearch.php" {
                 Some(fixtures().join("advancedsearch-top2.json"))
             } else if let Some(id) = path.strip_prefix("/metadata/") {
@@ -93,6 +128,7 @@ fn rig(name: &str) -> Option<Rig> {
         storage: Arc::new(Storage::open(path.clone())),
         prober,
         hits,
+        served: overrides,
         path,
     })
 }
@@ -131,6 +167,15 @@ impl Rig {
 
     fn logged(&self) -> Vec<String> {
         crate::app::recent(&self.addon, 300).as_array().unwrap().iter().map(|line| line["line"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// archive.org answers `served` for `identifier` from now on; `None` is its fixture again.
+    fn serve(&self, identifier: &str, served: Option<Served>) {
+        let mut answers = self.served.lock().unwrap();
+        match served {
+            Some(served) => answers.insert(identifier.to_string(), served),
+            None => answers.remove(identifier),
+        };
     }
 
     fn hits(&self, prefix: &str) -> Vec<String> {
@@ -445,6 +490,8 @@ fn a_show_kept_as_a_film_by_an_older_version_becomes_its_episodes() {
     assert_eq!(items.len(), 56);
     assert!(!ids(items).contains(&"ia-Dragnet1951"));
     assert_eq!(rig.hits("/metadata/Dragnet1951").len(), 1);
+    // Picked before, so not asked back from a Plex deletion.
+    assert_eq!(answer["restore"], json!([]));
 }
 
 /// Weekly wrestling as archive.org has it: a season per year, numbered by month and day so a
@@ -783,4 +830,33 @@ fn an_episode_is_named_after_its_original_file() {
     assert_eq!(kept["path"], format!("internet-archive/{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4"));
     by_id(&items, &format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E03.avi"));
     assert_eq!(upgraded.open(&format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4")).unwrap()["url"], mp4.replace(&rig.base, &upgraded.base));
+}
+
+/// archive.org failing for a pick it answered before leaves what it brought: on 1.3.0 Dragnet's
+/// 56 episodes left rex for the five minutes until the next try, and that sync asked them all
+/// back, bringing back any the person had deleted in a Plex app. Only a pick the person typed again
+/// is asked back.
+#[test]
+fn a_pick_archive_org_fails_on_keeps_its_titles() {
+    let rig = rig!("keep-titles");
+    let config = json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]});
+    let first = rig.answer(config.clone()).unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 57);
+    assert_eq!(first["restore"].as_array().unwrap().len(), 57);
+    rig.serve("Dragnet1951", Some(Served::Status(503)));
+    // Kept by an older version of the rules: this sync asks archive.org again, and it fails.
+    rig.inside("const m = storage.get('m:Dragnet1951'); storage.set('m:Dragnet1951', {...m, rules: 1}); return null;");
+    let failing = rig.answer(config.clone()).unwrap();
+    assert_eq!(failing["warnings"], json!(["Dragnet1951: archive.org answered 503 for Dragnet1951; tried again in 5 minutes"]));
+    assert_eq!(failing["sync_again_in"], 300);
+    assert_eq!(failing["items"].as_array().unwrap().len(), 57, "{:#?}", ids(failing["items"].as_array().unwrap()));
+    assert_eq!(failing["restore"], json!([]));
+    rig.serve("Dragnet1951", None);
+    let back = rig.answer(config).unwrap();
+    assert_eq!(back["items"].as_array().unwrap().len(), 57);
+    assert_eq!(back["restore"], json!([]));
+    // Typed again after it was taken out, it is asked back.
+    rig.answer(json!({"count": 0, "picks": ["his_girl_friday"]})).unwrap();
+    let again = rig.answer(json!({"count": 0, "picks": ["his_girl_friday", "Dragnet1951"]})).unwrap();
+    assert_eq!(again["restore"].as_array().unwrap().len(), 56);
 }

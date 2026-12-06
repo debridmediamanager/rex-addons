@@ -616,7 +616,8 @@ export default {
 
     // The person's own films and shows first, so they are probed first.
     const kept = new Set();
-    const brought = [];
+    // Each pick's titles, by what the person typed.
+    const keysOf = new Map();
     const episodes = [];
     let playing = 0;
     let failed = false;
@@ -629,7 +630,10 @@ export default {
       } catch (error) {
         warn(`${typed}: ${error.message}; tried again in ${RETRY_PICKS / 60} minutes`);
         failed = true;
-        continue;
+        // What it brought before stays until archive.org answers again: dropped, it would come
+        // back as new, and bring back what the person deleted in a Plex app.
+        pick = storage.get(`m:${typed}`);
+        if (!pick || pick.skip) continue;
       }
       if (pick.skip) {
         warn(`${typed}: ${pick.skip}, left out`);
@@ -638,6 +642,7 @@ export default {
       kept.add(pick.key);
       playing++;
       if ((asked.show || pick.series) && pick.episodes.length) {
+        keysOf.set(typed, pick.episodes.map((episode) => episode.key));
         for (const episode of pick.episodes) {
           kept.add(episode.key);
           if (episodes.some((e) => e.key === episode.key)) continue;
@@ -645,11 +650,10 @@ export default {
         }
         continue;
       }
-      brought.push(pick.key);
+      keysOf.set(typed, [pick.key]);
       await add(pick.key, pick.identifier, pick.file, pick);
     }
     for (const episode of placed(episodes)) {
-      brought.push(episode.key);
       await addEpisode(episode);
     }
 
@@ -703,11 +707,22 @@ export default {
         ? "none of your own films can be played, and Most downloaded films to include is 0: see what was left out"
         : "Most downloaded films to include is 0 and there are no films of your own: nothing to show");
     }
-    // A film picked since the last sync comes back even if it was deleted in a Plex app before:
-    // picking it again is asking for it.
-    const before = new Set(storage.get("brought") ?? []);
-    storage.set("brought", brought);
-    const answer = { items, warnings, restore: brought.filter((key) => !before.has(key)).map((key) => `ia-${key}`) };
+    // A film or show picked since the last sync comes back even if it was deleted in a Plex app
+    // before: picking it again is asking for it. Nothing else is: not a title that is new because
+    // archive.org failed last time, or added an episode, or because its id changed.
+    const askedBefore = storage.get("asked");
+    // 1.3.0 kept what it brought, not what was asked: a pick with a title brought then was asked.
+    const broughtBefore = askedBefore || !storage.get("brought") ? undefined : new Set(storage.get("brought"));
+    const wasAsked = (typed, keys) =>
+      askedBefore ? askedBefore.includes(typed) : broughtBefore ? [typed, ...keys].some((key) => broughtBefore.has(key)) : false;
+    const shown = new Set(items.map((item) => item.id));
+    const restore = [];
+    for (const [typed, keys] of keysOf) {
+      if (!wasAsked(typed, keys)) restore.push(...keys.map((key) => `ia-${key}`).filter((id) => shown.has(id)));
+    }
+    storage.set("asked", picks.map((asked) => (asked.file ? `${asked.identifier}/${asked.file}` : asked.identifier)));
+    storage.delete("brought");
+    const answer = { items, warnings, restore };
     if (failed) answer.sync_again_in = RETRY_PICKS;
     return answer;
   },

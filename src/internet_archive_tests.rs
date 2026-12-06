@@ -636,3 +636,69 @@ fn episodes_are_remembered_with_their_show() {
     rig.items(json!({"count": 0, "picks": ["his_girl_friday"]}));
     assert!(rig.inside("return storage.get('p:sep.-1995/SEP. 04, 1995.mp4') ?? null;").is_null());
 }
+
+// Shows as archive.org has them in other uploads, recorded on 2026-12-06 and trimmed to a few files
+// each: Bonanza_pd (`Bonanza s01e19.mp4` beside `BonanzaS02e02.mp4`), theloneranger_201705
+// (`s01e03TheLoneRangersTriumph.mp4` among `s01e01_EntertheLoneRanger.mp4`), miss-marple-1984-92
+// (`S01Ep01 The Body in the Library (Part One).mp4`), wild-kratts-season-1-s-01-e-01-mom-of-a-croc
+// (`Wild Kratts Season 1_S01E01_Mom of a Croc.mp4`), TeleElxTeleNit (`2009/Mes10/09.10.30.TelenitViernes`,
+// year first, beside `2013/Mes05/13.05.20TelenitLunes`), doctor-who_202210 (`S21E12 - Resurrection of
+// the Daleks, Part Four.mkv` and `Part Three`) and total-drama-all-episodes (a folder per show of
+// `01. Total Drama Island - Episode 1 - ....mp4`, an alternative ending on an episode's number, the
+// same folder again under `Total Drama/`, and Total DramaRama's `001. Total DramaRama - S01E01 - ...`).
+
+/// A letter touching the number (BonanzaS02e02, s01e03TheLone...) and S01Ep01 are numbers too: on
+/// 1.3.0 they were unnumbered, in Specials or the whole item one film.
+#[test]
+fn episode_numbers_touching_letters_or_written_ep_are_read() {
+    let rig = rig!("touching");
+    let items = rig.items(json!({"count": 0, "picks": ["Bonanza_pd", "theloneranger_201705", "miss-marple-1984-92"]}));
+    assert_eq!(placement(by_id(&items, "ia-Bonanza_pd/BonanzaS02e02.mp4")), ("Bonanza".into(), 2, 2));
+    assert_eq!(placement(by_id(&items, "ia-Bonanza_pd/Bonanza s01e19.mp4")), ("Bonanza".into(), 1, 19));
+    let triumph = by_id(&items, "ia-theloneranger_201705/s01e03TheLoneRangersTriumph.mp4");
+    assert_eq!(placement(triumph), ("The Lone Ranger TV Show".into(), 1, 3));
+    assert_eq!(triumph["display"]["title"], "TheLoneRangersTriumph");
+    let marple = by_id(&items, "ia-miss-marple-1984-92/Agatha Christie's Miss Marple (1984 - 92)/01 The Body in the Library (1984)/S01Ep02 The Body in the Library (Part Two).mp4");
+    assert_eq!((marple["season"].as_i64(), marple["episode"].as_i64()), (Some(1), Some(2)));
+    assert!(items.iter().all(|item| item["kind"] == "episode" && item["season"] != 0), "{items:#?}");
+}
+
+/// `Wild Kratts Season 1_S01E01`: the season is not the show's name, so one show, not one a season.
+#[test]
+fn a_season_in_a_file_name_is_not_its_show() {
+    let rig = rig!("season-name");
+    let items = rig.items(json!({"count": 0, "picks": ["wild-kratts-season-1-s-01-e-01-mom-of-a-croc"]}));
+    assert_eq!(items.len(), 4);
+    assert!(items.iter().all(|item| item["name"] == "Wild Kratts"), "{items:#?}");
+    assert_eq!(placement(by_id(&items, "ia-wild-kratts-season-1-s-01-e-01-mom-of-a-croc/Wild Kratts Season 2_S02E01_Fireflies.mp4")), ("Wild Kratts".into(), 2, 1));
+}
+
+/// Dates in year folders (`2009/Mes10/09.10.30`) are year first: on 1.3.0, `13.05.20` made the item
+/// day first and 09.10.30 was October 9, 1930.
+#[test]
+fn year_folders_say_dates_are_year_first() {
+    let rig = rig!("year-first");
+    let items = rig.items(json!({"count": 0, "picks": ["TeleElxTeleNit"]}));
+    let first = by_id(&items, "ia-TeleElxTeleNit/2009/Mes10/09.10.30.TelenitViernes.mp4");
+    assert_eq!((first["season"].as_i64(), first["episode"].as_i64()), (Some(2009), Some(1030)));
+    assert_eq!((&first["display"]["title"], &first["display"]["date"]), (&json!("October 30, 2009"), &json!("2009-10-30")));
+    let next = by_id(&items, "ia-TeleElxTeleNit/2009/Mes11/09.11.02.TelenitLunes.mp4");
+    assert_eq!(next["display"]["date"], "2009-11-02");
+    // Without a folder to say so, day first as before.
+    assert_eq!(rig.inside("return numbering('AEW Saturday Night Dynamite 23-10-21', dateOrder(['AEW Saturday Night Dynamite 23-10-21']));")["date"], "2021-10-23");
+    assert_eq!(rig.inside("return numbering('WCW.Pro.Wrestling.01.06.96', dateOrder(['WCW.Pro.Wrestling.01.06.96']));")["date"], "1996-01-06");
+}
+
+/// Parts written as words (Part Three, Part Four) are in that order, not the file names'.
+#[test]
+fn parts_written_as_words_are_in_order() {
+    let rig = rig!("part-words");
+    let items = rig.items(json!({"count": 0, "picks": ["doctor-who_202210"]}));
+    let part = |file: &str| {
+        let item = by_id(&items, &format!("ia-doctor-who_202210/{file}"));
+        (placement(item), item["part"].as_i64())
+    };
+    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Three.mp4"), (("Doctor Who".into(), 21, 12), Some(1)));
+    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Four.mp4"), (("Doctor Who".into(), 21, 12), Some(2)));
+    assert_eq!(part("S21E11 - Resurrection of the Daleks, Part One.mp4"), (("Doctor Who".into(), 21, 11), Some(1)));
+}

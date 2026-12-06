@@ -34,7 +34,7 @@ const QUERY = [
 ].join(" AND ");
 const MAX_PICKS = 1000;
 // What a pick is kept as in storage: raised when what decides a pick changes, so each is looked at again.
-const PICK_RULES = 3;
+const PICK_RULES = 4;
 // A pick archive.org failed to answer for is tried again this soon (seconds), not at the next daily sync.
 const RETRY_PICKS = 300;
 
@@ -84,8 +84,9 @@ const YEAR = "(1[89]\\d\\d|20\\d\\d)";
 // Not inside a word or a number.
 const B = "(?<![A-Za-z0-9])";
 const A = "(?![A-Za-z0-9])";
-// S01E02, s1 e2, S01.E02
-const SEASON_EPISODE = new RegExp(`${B}s(\\d{1,4})[ .-]?e(\\d{1,4})${A}`, "i");
+// S01E02, s1 e2, S01.E02, S01Ep01, S19 Ep07; also with a letter touching it, as in BonanzaS02e02
+// and s01e03TheLoneRangersTriumph, but never a digit.
+const SEASON_EPISODE = /(?<!\d)s(\d{1,4})[ .-]?ep?\.? ?(\d{1,4})(?!\d)/i;
 // 1x02
 const CROSS = new RegExp(`${B}(\\d{1,2})x(\\d{2,3})${A}`);
 // Episode 12, Ep. 314, Episode #86, and E330 or E 330 in capitals.
@@ -95,7 +96,7 @@ const E_NUMBER = new RegExp(`${B}E ?(\\d{2,4})${A}`);
 const SEASON = new RegExp(`${B}(?:season|s) ?\\d{1,2}${A}`, "gi");
 // Dates: 1990.01.06, 1997-01-06, 2002 01 14; January 5, 1997, SEP. 04, 1995, February 28th 1982;
 // 9 January 1987; and 01.06.96, 1-10-87, 1-10-1987, month first unless an item's own dates say
-// otherwise (23-10-21).
+// otherwise: day first (23-10-21), or year first (09.10.30 in a folder 2009).
 const YMD = new RegExp(`${B}${YEAR}[ .-](\\d{1,2})[ .-](\\d{1,2})${A}`);
 const NAMED_MDY = new RegExp(`${B}${MONTH}\\s*(\\d{1,2})(?:st|nd|rd|th)?,?\\s+${YEAR}${A}`, "i");
 const NAMED_DMY = new RegExp(`${B}(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH},?\\s+${YEAR}${A}`, "i");
@@ -107,8 +108,18 @@ const JUNK = new RegExp(
   `${B}(?:\\d{3,4}[pi]|\\d{2,3} ?fps|[xh]\\.?26[45]|hevc|avc|hd|sd|vhs|dvd(?:rip)?|rip|restored|remastered|original|inc|incomplete|complete|full(?: shows?)?|k81|web(?:-?dl)?|aac|mp3)${A}`,
   "gi",
 );
-// A file that is one part of its episode: (1), Part 2, pt. 2, CD 1, disc 2.
-const PART = /(?:\((\d)\)|(?<![A-Za-z0-9])(?:part|pt|cd|disc)\.? ?(\d)(?![A-Za-z0-9]))/i;
+// A file that is one part of its episode: (1), Part 2, pt. 2, CD 1, disc 2, Part Four.
+const PART_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const PART = new RegExp(`(?:\\((\\d)\\)|${B}(?:part|pt|cd|disc)\\.? ?(\\d|${PART_WORDS.join("|")})${A})`, "i");
+const partOf = (name) => {
+  const match = String(name).match(PART);
+  if (!match) return undefined;
+  const said = (match[1] ?? match[2]).toLowerCase();
+  return /^\d$/.test(said) ? Number(said) : PART_WORDS.indexOf(said) + 1;
+};
+// A leading index, as in `01. Total Drama Island - Episode 1`: where the file is in its folder, not
+// the show's name.
+const INDEX = /^\s*\d{1,4}\s*\.(?!\d)/;
 
 const monthOf = (name) => ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(name.slice(0, 3).toLowerCase()) + 1;
 
@@ -122,14 +133,46 @@ function dateFrom(year, month, day) {
   return { year, month, day, iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
 }
 
+// A date of three numbers, as the order (`mdy`, `dmy` or `ymd`) reads it.
+function ordered(match, order) {
+  if (order === "ymd") return match[3].length === 2 ? dateFrom(match[1], match[2], match[3]) : undefined;
+  return order === "dmy" ? dateFrom(match[3], match[2], match[1]) : dateFrom(match[3], match[1], match[2]);
+}
+
+// `true` was day first, as it once was told.
+const orderOf = (order) => (order === true ? "dmy" : order || "mdy");
+
 // The first date in a name, and where it is.
-function dateIn(text, dayFirst) {
+function dateIn(text, order) {
   let match;
   if ((match = text.match(YMD))) return { match, date: dateFrom(match[1], match[2], match[3]) };
   if ((match = text.match(NAMED_MDY))) return { match, date: dateFrom(match[3], monthOf(match[1]), match[2]) };
   if ((match = text.match(NAMED_DMY))) return { match, date: dateFrom(match[3], monthOf(match[2]), match[1]) };
-  if ((match = text.match(AMBIGUOUS))) return { match, date: dayFirst ? dateFrom(match[3], match[2], match[1]) : dateFrom(match[3], match[1], match[2]) };
+  if ((match = text.match(AMBIGUOUS))) return { match, date: ordered(match, orderOf(order)) };
   return undefined;
+}
+
+// How an item writes its dates of three numbers: month first unless one of them can only be day
+// first, or the year folders they are in (2009/09.10.30) say year first.
+function dateOrder(names) {
+  const found = names.map((name) => [String(name), String(name).split("/").pop().replace(/_/g, " ").match(AMBIGUOUS)]).filter(([, match]) => match);
+  const score = (order) => {
+    let valid = 0;
+    let inFolder = 0;
+    for (const [name, match] of found) {
+      const date = ordered(match, order);
+      if (!date) continue;
+      valid++;
+      if (name.split("/").slice(0, -1).some((folder) => folder === String(date.year))) inFolder++;
+    }
+    return [valid, inFolder];
+  };
+  const mdy = score("mdy");
+  const dmy = score("dmy");
+  const ymd = score("ymd");
+  // A year folder decides it: only year first puts them in the years they are filed under.
+  if (ymd[1] > Math.max(mdy[1], dmy[1]) && ymd[0] >= Math.max(mdy[0], dmy[0])) return "ymd";
+  return found.some(([, match]) => Number(match[1]) > 12 && Number(match[2]) <= 12) ? "dmy" : "mdy";
 }
 
 const spoken = (date) => `${MONTHS[date.month - 1]} ${date.day}, ${date.year}`;
@@ -156,15 +199,18 @@ function tidy(name) {
 // What a name says an episode is: its season and number, its air date, and the show and the
 // episode's title around them. S01E02 comes first, then a date (a season per year, numbered by
 // month and day, so a broadcast keeps its number whatever else is picked), then Episode 12.
-function numbering(name, dayFirst) {
+function numbering(name, order) {
   const text = String(name).replace(/_/g, " ");
+  // The show before a number: its season and a leading index left out (Wild Kratts Season 1_S01E01,
+  // 01. Total Drama Island - Episode 1).
+  const showIn = (part) => tidy(String(part).replace(INDEX, " ").replace(SEASON, " "));
   const cut = (...matches) => {
     let left = text;
     for (const match of matches.filter(Boolean).sort((a, b) => b.index - a.index)) left = `${left.slice(0, match.index)} ${left.slice(match.index + match[0].length)}`;
     return left;
   };
   const se = text.match(SEASON_EPISODE) ?? text.match(CROSS);
-  const dated = dateIn(text, dayFirst);
+  const dated = dateIn(text, order);
   const date = dated?.date;
   const ep = text.match(EPISODE) ?? text.match(E_NUMBER);
   if (se) {
@@ -174,23 +220,23 @@ function numbering(name, dayFirst) {
       season: Number(se[1]),
       episode: Number(se[2]),
       date: date?.iso,
-      show: tidy(dated && dated.match.index < se.index ? cut(dated.match).slice(0, se.index) : before),
+      show: showIn(dated && dated.match.index < se.index ? cut(dated.match).slice(0, se.index) : before),
       title: tidy(text.slice(se.index + se[0].length)) || `Episode ${Number(se[2])}`,
     };
   }
   if (date) {
-    const left = cut(dated.match, ep).replace(MONTH_YEAR, " ").replace(SEASON, " ");
-    return { numbered: true, season: date.year, episode: date.month * 100 + date.day, date: date.iso, show: tidy(left), title: spoken(date) };
+    const left = cut(dated.match, ep).replace(MONTH_YEAR, " ");
+    return { numbered: true, season: date.year, episode: date.month * 100 + date.day, date: date.iso, show: showIn(left), title: spoken(date) };
   }
   if (ep) {
-    return { numbered: true, season: 1, episode: Number(ep[1]), show: tidy(text.slice(0, ep.index)), title: tidy(text.slice(ep.index + ep[0].length)) || `Episode ${Number(ep[1])}` };
+    return { numbered: true, season: 1, episode: Number(ep[1]), show: showIn(text.slice(0, ep.index)), title: tidy(text.slice(ep.index + ep[0].length)) || `Episode ${Number(ep[1])}` };
   }
   return { numbered: false, show: tidy(text), title: tidy(text) };
 }
 
 // A show's name from an item's title, for files that name none: its season, years and dates left out.
-function showOfTitle(title, dayFirst) {
-  const found = numbering(title, dayFirst);
+function showOfTitle(title, order) {
+  const found = numbering(title, order);
   if (found.numbered && found.show) return found.show;
   return tidy(String(title).replace(MONTH_YEAR, " ").replace(SEASON, " ").replace(BARE_YEAR, " "));
 }
@@ -219,11 +265,7 @@ function episodesOf(metadata, identifier, title) {
   }
   const roots = [...groups.keys()].sort(collate);
   const bases = roots.map((root) => root.split("/").pop().replace(/\.[^.]+$/, ""));
-  // Two-digit dates are month first, unless one of the item's own can only be day first.
-  const dayFirst = [title, ...bases].some((name) => {
-    const match = String(name).replace(/_/g, " ").match(AMBIGUOUS);
-    return match && Number(match[1]) > 12 && Number(match[2]) <= 12;
-  });
+  const order = dateOrder([title, ...roots]);
   const single = roots.length === 1;
   const stills = (root) =>
     files
@@ -234,12 +276,11 @@ function episodesOf(metadata, identifier, title) {
   const episodes = roots.map((root, i) => {
     const file = best(groups.get(root)).name;
     // One video: the item's title says what it is better than a file name.
-    let found = single ? numbering(title, dayFirst) : { numbered: false };
-    if (!found.numbered) found = numbering(bases[i], dayFirst);
-    else if (!found.show) found.show = numbering(bases[i], dayFirst).show;
+    let found = single ? numbering(title, order) : { numbered: false };
+    if (!found.numbered) found = numbering(bases[i], order);
+    else if (!found.show) found.show = numbering(bases[i], order).show;
     const own = text(first(byName.get(root)?.title));
     const thumbs = stills(root);
-    const part = bases[i].match(PART);
     return {
       key: single ? identifier : `${identifier}/${file}`,
       file,
@@ -250,7 +291,7 @@ function episodesOf(metadata, identifier, title) {
       // The show its name says, if it says one: the item's own show is decided below.
       show: found.numbered ? found.show : "",
       title: (found.numbered ? found.title : "") || (single ? title : own || found.title) || bases[i],
-      part: part ? Number(part[1] ?? part[2]) : undefined,
+      part: partOf(bases[i]),
       thumb: thumbs[1] ?? thumbs[0],
     };
   });
@@ -258,7 +299,7 @@ function episodesOf(metadata, identifier, title) {
   // The item's show: the name most of its files give (in the item title's spelling when that is
   // the same name), else its title's. A name only one file of several gives, such as a pay-per-view
   // in a year of weekly shows, goes on the item's show; names two or more give are shows of their own.
-  const titled = showOfTitle(title, dayFirst);
+  const titled = showOfTitle(title, order);
   const counts = new Map();
   for (const episode of episodes.filter((e) => e.show)) {
     const key = showKey(episode.show);

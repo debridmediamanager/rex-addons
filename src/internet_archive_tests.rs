@@ -702,3 +702,27 @@ fn parts_written_as_words_are_in_order() {
     assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Four.mp4"), (("Doctor Who".into(), 21, 12), Some(2)));
     assert_eq!(part("S21E11 - Resurrection of the Daleks, Part One.mp4"), (("Doctor Who".into(), 21, 11), Some(1)));
 }
+
+/// A folder per show, each file led by its index in the folder (`01. Total Drama Island - Episode
+/// 1 - ...`): each folder's show is its own, and no file is a part of another's episode. On 1.3.0 the
+/// index made `01 Total Drama Island` a show of every first file, and Total Drama Island, All Stars,
+/// Pahkitew Island, the Ridonculous Race, the copy under `Total Drama/` and DramaRama's S01E01
+/// were parts 1 to 7 of its S1E1. An alternative ending on an episode's number, and the copy in
+/// another folder, are versions of that episode, not parts of it.
+#[test]
+fn unrelated_files_are_not_parts_of_one_episode() {
+    let rig = rig!("total-drama");
+    let items = rig.items(json!({"count": 0, "picks": ["total-drama-all-episodes"]}));
+    assert_eq!(items.len(), 15);
+    assert!(items.iter().all(|item| item.get("part").is_none()), "{items:#?}");
+    let mut shows: Vec<_> = items.iter().map(|item| item["name"].as_str().unwrap()).collect();
+    shows.sort();
+    shows.dedup();
+    assert_eq!(shows, ["Total Drama Action", "Total Drama All Stars", "Total Drama Island", "Total Drama Pahkitew Island", "Total Drama Presents The Ridonculous Race", "Total DramaRama"]);
+    let id = |file: &str| format!("ia-total-drama-all-episodes/{file}");
+    assert_eq!(placement(by_id(&items, &id("05.01.Total Drama All Stars/01. Total Drama All Stars - Episode 1 - Heroes vs Villains.mp4"))), ("Total Drama All Stars".into(), 1, 1));
+    assert_eq!(placement(by_id(&items, &id("Total DramaRama/001. Total DramaRama - S01E01 - Venthalla.mp4"))), ("Total DramaRama".into(), 1, 1));
+    for file in ["01.Total Drama Island/26. Total Drama Island - Episode 26 - The Very Last Episode, Really!.mp4", "01.Total Drama Island/27. Total Drama Island - Episode 26 (alternative ending).mp4"] {
+        assert_eq!(placement(by_id(&items, &id(file))), ("Total Drama Island".into(), 1, 26));
+    }
+}

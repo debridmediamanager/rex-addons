@@ -470,7 +470,9 @@ function text(html) {
 
 // Episodes from every pick, each on its show (the name the person gave, else its own), numbered:
 // a show's unnumbered files after its numbered ones in Specials (season 0), or as season 1 when
-// none is numbered, in the order picked; files of one item on one number are parts of that episode.
+// none is numbered, in the order picked. Files of one folder of one item on one number that each
+// say which part they are (Part 1, (2), Part Three) are parts of that episode; other files on one
+// number, such as an alternative ending or the same episode in another folder, are versions of it.
 function placed(episodes) {
   const shows = new Map();
   for (const episode of episodes) {
@@ -489,16 +491,14 @@ function placed(episodes) {
       if (!episode.numbered) Object.assign(episode, { season: numbered ? 0 : 1, episode: next++ });
     }
     const at = new Map();
-    for (const episode of show.episodes) {
-      const spot = `${episode.identifier}\n${episode.season}\n${episode.episode}`;
-      at.set(spot, [...(at.get(spot) ?? []), episode]);
-    }
+    const spot = (episode) => `${episode.identifier}\n${episode.file.replace(/[^/]*$/, "")}\n${episode.season}\n${episode.episode}`;
+    for (const episode of show.episodes.filter((e) => e.part)) at.set(spot(episode), [...(at.get(spot(episode)) ?? []), episode]);
     for (const same of at.values()) {
       if (same.length < 2) continue;
-      same.sort((a, b) => (a.part ?? 0) - (b.part ?? 0) || collate(a.file, b.file)).forEach((episode, i) => (episode.part = i + 1));
+      same.sort((a, b) => a.part - b.part || collate(a.file, b.file)).forEach((episode, i) => (episode.part = i + 1));
     }
     for (const episode of show.episodes) {
-      if (!(at.get(`${episode.identifier}\n${episode.season}\n${episode.episode}`).length > 1)) delete episode.part;
+      if (!(episode.part && at.get(spot(episode)).length > 1)) delete episode.part;
     }
   }
   return episodes;

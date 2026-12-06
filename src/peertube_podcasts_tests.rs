@@ -4,6 +4,7 @@
 //! (framatube.org, PeerTube 9.0 with HLS only; peertube.wtf, 8.2 with the sound kept apart;
 //! video.blender.org, 8.3 with web videos) becomes this server.
 use std::net::{IpAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value as Json};
@@ -30,6 +31,8 @@ fn lan_ip() -> Option<IpAddr> {
 
 struct Fixture {
     base: String,
+    /// While set, the ATP feed answers 503.
+    down: Arc<AtomicBool>,
     hosts: Hosts,
     storage: Arc<Storage>,
     prober: Arc<Prober>,
@@ -50,9 +53,37 @@ fn serve(name: &str) -> Option<Fixture> {
         ("/rss".into(), include_str!("../tests/fixtures/podcasts/atp.xml"), "application/rss+xml"),
     ];
     let served_base = base.clone();
+    let down: Arc<AtomicBool> = Arc::default();
+    let served_down = down.clone();
+    // ATP's feed made larger than the 16 MB a fetch reads: its newest episode, 17 MB of comment,
+    // then the next, as The Daily's 20 MB feed is (rss.art19.com, 2026-12-06), served with Range.
+    let atp = include_str!("../tests/fixtures/podcasts/atp.xml").replace("https://atp.fm", &base);
+    let second = atp.rfind("<item>").unwrap();
+    let big = format!("{}<!--{}-->{}", &atp[..second], " ".repeat(17 << 20), &atp[second..]).into_bytes();
     std::thread::spawn(move || {
         for request in server.incoming_requests() {
             let path = request.url().split('?').next().unwrap_or_default().to_string();
+            if path == "/big" {
+                let range = request.headers().iter().find(|h| h.field.equiv("Range")).map(|h| h.value.as_str().to_string());
+                let total = big.len();
+                let (start, end) = match range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
+                    Some(r) if r.starts_with('-') => (total - r[1..].parse::<usize>().unwrap().min(total), total - 1),
+                    Some(r) => {
+                        let (a, b) = r.split_once('-').unwrap();
+                        (a.parse().unwrap(), b.parse::<usize>().map_or(total - 1, |b| b.min(total - 1)))
+                    }
+                    None => (0, total - 1),
+                };
+                let response = tiny_http::Response::from_data(big[start..=end].to_vec())
+                    .with_status_code(if range.is_some() { 206 } else { 200 })
+                    .with_header(tiny_http::Header::from_bytes(&b"Content-Range"[..], format!("bytes {start}-{end}/{total}").as_bytes()).unwrap());
+                let _ = request.respond(response);
+                continue;
+            }
+            if path == "/rss" && served_down.load(Ordering::SeqCst) {
+                let _ = request.respond(tiny_http::Response::from_string("down").with_status_code(503));
+                continue;
+            }
             let response = match routes.iter().find(|(route, _, _)| *route == path) {
                 Some((_, body, kind)) => {
                     let body = ORIGINS.iter().fold(body.to_string(), |body, origin| body.replace(origin, &served_base));
@@ -67,7 +98,7 @@ fn serve(name: &str) -> Option<Fixture> {
     let path = std::env::temp_dir().join(format!("rex-addons-{name}-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let prober = Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap()));
-    Some(Fixture { hosts: Hosts::from(vec![lan.to_string()]), base, storage: Arc::new(Storage::open(path)), prober })
+    Some(Fixture { hosts: Hosts::from(vec![lan.to_string()]), base, down, storage: Arc::new(Storage::open(path)), prober })
 }
 
 impl Fixture {
@@ -152,5 +183,48 @@ fn podcast_show_notes_decode_html_entities() {
     assert!(notes[1].contains("Talk Me Out of It \u{2014} 16 October 2023"), "{}", notes[1]);
     assert!(notes.iter().all(|n| !n.contains("&mdash;")), "{notes:?}");
     let opened = fx.call("podcasts", source, "open", &[items[0]["id"].clone(), config]).unwrap();
+    assert_eq!(opened["url"], format!("{}/audio/rmtruulqtgt4wgxk/atp667.mp3", fx.base));
+}
+
+/// A feed over the 16 MB a fetch reads failed every podcast's sync in 1.0.1 ("the body is over
+/// 16 MB"). It is read as its first and last 8 MB, which hold its newest episodes.
+#[test]
+fn a_podcast_feed_over_16_mb_is_read_from_both_ends() {
+    let Some(fx) = serve("podcasts-big") else {
+        eprintln!("SKIP: no network address to serve the fixtures from");
+        return;
+    };
+    let source = include_str!("../community/addons/podcasts/main.js");
+    let config = json!({"config": {"feeds": [format!("{}/big", fx.base)], "count": 25}, "last_sync": null, "full": true});
+    let items = fx.call("podcasts", source, "items", &[config]).unwrap();
+    let titles: Vec<&str> = items.as_array().unwrap().iter().map(|i| i["display"]["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["667: Wisdom and Treachery", "666: We Have Nothing That Hot"]);
+}
+
+/// One feed that fails no longer fails every podcast (1.0.1 threw, and rex kept the last sync of
+/// all of them): a feed read before keeps its episodes, one never read is left out, and the
+/// answer says so.
+#[test]
+fn one_podcast_feed_failing_keeps_the_rest_syncing() {
+    let Some(fx) = serve("podcasts-down") else {
+        eprintln!("SKIP: no network address to serve the fixtures from");
+        return;
+    };
+    let source = include_str!("../community/addons/podcasts/main.js");
+    let config = json!({"config": {"feeds": [format!("{}/rss", fx.base), format!("{}/gone", fx.base)], "count": 25}, "last_sync": null, "full": true});
+    let first = fx.call("podcasts", source, "items", &[config.clone()]).unwrap();
+    let ids: Vec<Json> = first["items"].as_array().unwrap().iter().map(|i| i["id"].clone()).collect();
+    assert_eq!(ids.len(), 2, "{first}");
+    assert!(first["warnings"][0].as_str().unwrap().ends_with("answered 404; left out"), "{first}");
+    assert_eq!(first["sync_again_in"], 3600);
+
+    fx.down.store(true, Ordering::SeqCst);
+    let second = fx.call("podcasts", source, "items", &[config.clone()]).unwrap();
+    let kept: Vec<Json> = second["items"].as_array().unwrap().iter().map(|i| i["id"].clone()).collect();
+    assert_eq!(kept, ids);
+    assert_eq!(second["items"][0]["display"]["title"], "667: Wisdom and Treachery");
+    assert!(second["warnings"][0].as_str().unwrap().ends_with("answered 503; its 2 episodes are kept from the last sync"), "{second}");
+    // The kept episodes still play.
+    let opened = fx.call("podcasts", source, "open", &[ids[0].clone(), config]).unwrap();
     assert_eq!(opened["url"], format!("{}/audio/rmtruulqtgt4wgxk/atp667.mp3", fx.base));
 }

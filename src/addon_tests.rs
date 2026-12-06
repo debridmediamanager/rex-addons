@@ -144,6 +144,17 @@ fn stremio_catalogs_become_items_and_streams_are_pinned() {
     assert_eq!(film["url"], format!("{}/hdr/eclipsia-0.mp4", fx.base));
     assert_eq!(film["headers"]["Referer"], "https://videodownloader.site/");
     assert!(film["headers"].get("Accept-Encoding").is_none());
+
+    // A sync whose catalogs no longer hold the series forgets its episodes' pinned streams;
+    // 1.0.2 kept every pin of every title a catalog ever held.
+    let pins = || {
+        let env = Env { addon: "stremio", source: "export default { items() { return storage.keys('pin:'); }, open() {} };",
+            hosts: fx.hosts.clone(), storage: fx.storage.clone(), prober: fx.prober.clone(), calls: None };
+        sandbox::call(&env, "items", &[], sandbox::ITEMS).unwrap()
+    };
+    assert_eq!(pins().as_array().unwrap().len(), 3, "{}", pins());
+    fx.call("items", &[fx.config(json!({"catalogs": ["movie/top"]}))]).unwrap();
+    assert_eq!(pins(), json!(["pin:st-com-linvo-cinemeta-movie-top-tt34384900"]));
 }
 
 #[test]

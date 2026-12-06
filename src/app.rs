@@ -2794,7 +2794,9 @@ mod sync_tests {
         // Again before a refresh has passed: still refused, and asked less often as it lasts.
         age(3600);
         assert_eq!(sync()["error_kind"], "would_remove");
-        assert_eq!(app.addons.lock().unwrap()["latest"].retry, Duration::from_secs(3600));
+        // As long as the refusal has lasted: an hour, and the second or two the syncs took.
+        let wait = app.addons.lock().unwrap()["latest"].retry.as_secs();
+        assert!((3600..=3605).contains(&wait), "{wait}");
         assert_eq!(in_rex(), ["a1", "a2", "a3", "a4", "b1"]);
         let saved = read_json(&dir(&app, "latest").join("state.json")).unwrap();
         assert_eq!(saved["refused"]["gone"], json!(["a1", "a2", "a3", "a4"]));

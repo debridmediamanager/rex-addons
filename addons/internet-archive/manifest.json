@@ -7,7 +7,7 @@
   "hosts": ["archive.org", "*.archive.org"],
   "config": [
     {"key": "count", "label": "Most downloaded films to include (0 = only your own)", "type": "number", "default": 100},
-    {"key": "picks", "label": "Your own films", "type": "list", "default": [], "help": "Paste archive.org links or identifiers. They show in Plex a minute or two after saving"}
+    {"key": "picks", "label": "Your own films", "type": "list", "default": [], "help": "Paste archive.org links or identifiers. Saving starts a sync; they show in Plex when it ends (the first one can take about 10 minutes)"}
   ],
   "refresh_minutes": 1440,
   "host": "0.8"

@@ -189,7 +189,7 @@ async function settings(id, into, done) {
     try {
       await api("PUT", `addons/${encodeURIComponent(id)}/config`, body);
       message.className = "message good";
-      message.textContent = "Saved. It is syncing now; new titles show in Plex in a minute or two.";
+      message.textContent = "Saved. It is syncing now; new titles show in Plex once that sync ends, which can take several minutes.";
       done();
     } catch (error) {
       message.className = "message bad";

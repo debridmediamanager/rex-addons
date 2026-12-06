@@ -42,7 +42,8 @@ it again updates it with your settings kept.
   per line (commas work too): the address of its page, such as
   `https://archive.org/details/his_girl_friday`, or just its identifier (`his_girl_friday`). A
   download link to one video of an item (`https://archive.org/download/<item>/<file>.mp4`) brings
-  that video. They show in Plex a minute or two after you save.
+  that video. Saving starts a sync, and they show in Plex once it ends: on a new install the first
+  sync can take about 10 minutes.
 
 A film you pick may be from any year and needn't be in Feature Films, be marked public domain or
 pass the filter above: you chose it. It must only exist on archive.org, be a film (archive.org calls

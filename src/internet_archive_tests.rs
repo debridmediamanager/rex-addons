@@ -726,3 +726,26 @@ fn unrelated_files_are_not_parts_of_one_episode() {
         assert_eq!(placement(by_id(&items, &id(file))), ("Total Drama Island".into(), 1, 26));
     }
 }
+
+/// A show's name may hold colons (Kolchak: The Night Stalker, the item's own title): the name ends
+/// at the last colon before the link. On 1.3.0 it ended at the first, so the show was `Kolchak`
+/// and `The`, `Night` and `Stalker:` were picks of their own.
+#[test]
+fn a_show_name_with_a_colon_is_one_name() {
+    let rig = rig!("colon");
+    let answer = rig.inside("return picksOf(['Kolchak: The Night Stalker: https://archive.org/details/KolchakTheNightStalker', 'Star Trek: The Original Series: Dragnet1951 superstars11087']);");
+    assert_eq!(
+        answer["picks"],
+        json!([
+            {"identifier": "KolchakTheNightStalker", "show": "Kolchak: The Night Stalker"},
+            {"identifier": "Dragnet1951", "show": "Star Trek: The Original Series"},
+            {"identifier": "superstars11087", "show": "Star Trek: The Original Series"},
+        ])
+    );
+    assert_eq!(answer["refused"], json!([]));
+    let answer = rig.answer(json!({"count": 0, "picks": ["Kolchak: The Night Stalker: https://archive.org/details/KolchakTheNightStalker"]})).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{items:#?}");
+    assert!(items.iter().all(|item| item["name"] == "Kolchak: The Night Stalker"), "{items:#?}");
+    assert_eq!(answer["warnings"], json!([]));
+}

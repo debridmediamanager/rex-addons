@@ -360,10 +360,13 @@ function picksOf(entries) {
   const texts = (Array.isArray(entries) ? entries : [entries]).filter((entry) => typeof entry === "string");
   for (const line of texts.flatMap((entry) => entry.split(/[\r\n]+/))) {
     // A name before a colon and a space (NWA/WCW Worldwide: ...): never a link's own `https:`,
-    // which a space doesn't follow.
-    const named = line.match(/^\s*([^\s:][^:]*?)\s*:\s+(.*)$/);
-    const show = named ? named[1].trim().slice(0, 200) : undefined;
-    for (const word of (named ? named[2] : line).split(/[\s,]+/).filter(Boolean)) {
+    // which a space doesn't follow. A name may hold colons of its own (Star Trek: The Original
+    // Series: <link>), so it ends at the last one before the first link.
+    const linkAt = line.search(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)*archive\.org/i);
+    const colon = [...(linkAt < 0 ? line : line.slice(0, linkAt)).matchAll(/\s*:\s+/g)].pop();
+    const name = colon ? line.slice(0, colon.index).trim() : "";
+    const show = name && !name.startsWith(":") ? name.slice(0, 200) : undefined;
+    for (const word of (show ? line.slice(colon.index + colon[0].length) : line).split(/[\s,]+/).filter(Boolean)) {
       const linked = word.match(/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*archive\.org(?::\d+)?\/(?:(details|download|embed|stream|metadata|serve)\/|\d+\/items\/)([^/?#]+)((?:\/[^/?#]+)*)/i);
       const identifier = decoded(linked ? linked[2] : /^[a-z0-9]/i.test(word) && !word.includes("/") ? word : "");
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(identifier)) {

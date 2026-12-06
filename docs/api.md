@@ -50,8 +50,24 @@ JSON in and out. It answers only this device: the socket's own peer address must
 - **Host.** A request whose `Host` header names anything but `127.0.0.1:<port>`,
   `localhost:<port>`, `[::1]:<port>` or the `--listen` address is `403`, token or not: that is a
   web page reaching this device through DNS rebinding.
+- **Web pages.** A request a browser marks as coming from a web page is `403` (`the management
+  API answers no web page but its own settings page`) unless it comes from the settings page
+  below: `Sec-Fetch-Site` other than `same-origin` or `none`, or an `Origin` other than
+  `http://<the Host header>`. Programs send neither header and are not affected.
 - `/bytes/`, `/subtitles/` and `/relay/` take neither: rex and ffprobe read them. `/subtitles/`
   has a Host rule of its own ([subtitles](#subtitles)).
+
+### The settings page: `GET /`
+
+A page for a desktop with no app: open `http://127.0.0.1:<port>/` in a browser on the same
+device. It lists the installed addons with their state, when each last synced, how many titles it
+has and what its last sync left out (`warnings`), with **Sync now**, **Update** when its
+repository has a newer version, and **Settings**: a form drawn from the addon's `manifest.config`,
+as the Android app draws it. A `list` setting shows each entry with **Remove**, and a box to paste
+more (one per line, or separated by commas) with **Add to the list**; **Save** sends
+`PUT /api/addons/{id}/config`, which syncs. With `REX_ADDONS_TOKEN` set, the page asks for the
+token once and keeps it in that browser. Like the API it answers only this device and a `Host` of
+its own; it fetches nothing from elsewhere, and no other page may frame it.
 
 ### `GET /api/status`
 
@@ -71,7 +87,7 @@ JSON in and out. It answers only this device: the socket's own peer address must
 | `state` | `syncing`, `error` (the last sync failed, or the addon can't run until updated: `error` says why), or `idle` |
 | `error_kind` | `would_remove` when the last sync failed because it would have removed more than half of the addon's titles, refused by rex's snapshot guard or, for changes only, by rex-addons (offer a forced sync), `sign_in` when it failed because the addon needs signing in (offer that), `update` when its manifest asks for a sign-in kind this rex-addons doesn't have, such as 0.8's `spotify`: it never syncs, plays or signs in, its titles stay in rex, and `error` is `this addon needs an update: update <name> in its repository` (offer the update), else `null` |
 | `items` | Titles in rex, probed, after the last sync that worked (one of changes only included) |
-| `warnings` | Entries the last sync left out, which show nowhere else: `count`, every one of them, and `first`, the messages of the first five, such as `items(): "a" has the path "/a.mp4", which is not relative; left out` or `rex rejected "a": ...`. `{"count": 0, "first": []}` when none was. The next sync that runs `items()` replaces them |
+| `warnings` | Entries the last sync left out, which show nowhere else: `count`, every one of them, and `first`, the messages of the first five, such as `items(): "a" has the path "/a.mp4", which is not relative; left out`, `rex rejected "a": ...` or a line the addon gave in its answer's `warnings` (0.10). `{"count": 0, "first": []}` when none was. The next sync that runs `items()` replaces them |
 | `held` | Titles sent without a probe, which rex holds unshown (no ffprobe, or one that failed). A title whose probe failed is probed again after one sync interval (`refresh_minutes`), doubled for each failure after that, at most a week; new settings or a new version of the addon try them all again at the next sync |
 | `last_sync` | Unix seconds of the last sync that worked, or `null` |
 | `repo` | The id of the repository it was installed from, or `null` for a bundled one. It stays when that repository is removed |

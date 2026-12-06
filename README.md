@@ -30,7 +30,31 @@ it again updates it with your settings kept.
 
 | Addon | What it brings |
 |---|---|
-| Internet Archive | Public domain feature films from archive.org: silents, classics, noir, B-movies. No setup, and it comes with the app |
+| Internet Archive | Public domain feature films from archive.org: silents, classics, noir, B-movies. No setup, and it comes with the app. You can add films of your own |
+
+### Internet Archive's settings
+
+- **Most downloaded films to include**: how many of the most downloaded public domain feature
+  films it brings, 100 unless you change it. They are films from archive.org's Feature Films
+  collection marked public domain and dated 1890 to 1977, with anything sexual or sold as
+  exploitation left out. 0 brings only your own films.
+- **Your own films**: films you pick on archive.org, brought as well. Paste each film's link, one
+  per line (commas work too): the address of its page, such as
+  `https://archive.org/details/his_girl_friday`, or just its identifier (`his_girl_friday`). A
+  download link to one video of an item (`https://archive.org/download/<item>/<file>.mp4`) brings
+  that video. They show in Plex a minute or two after you save.
+
+A film you pick may be from any year and needn't be in Feature Films, be marked public domain or
+pass the filter above: you chose it. It must only exist on archive.org, be a film (archive.org calls
+it a movies item) and have a video file to play; an item of several videos plays its best one. One
+that isn't, or that archive.org has taken down, is left out, and the app shows why with the
+addon's last sync. When archive.org doesn't answer for one, it is tried again five minutes later.
+A film you deleted in a Plex app comes back when you take it out of your list, save, put it back
+and save again. With 0 most downloaded films and none of your own that can play, the sync fails
+saying so, and the films from before stay.
+
+On a computer, rex-addons' own [settings page](docs/api.md#the-settings-page-get-) at
+`http://127.0.0.1:32410/` edits these too.
 
 More addons, for your Stremio addons' catalogs, your YouTube playlists and your Spotify library, are
 in [rex-community-addons](https://github.com/debridmediamanager/rex-community-addons): add that
@@ -48,6 +72,9 @@ curl -X POST http://127.0.0.1:32410/api/addons -d '{"repo": "github-com-debridme
 curl -X PUT http://127.0.0.1:32410/api/addons/stremio/config \
   -d '{"addons": ["https://v3-cinemeta.strem.io/manifest.json", "<your stream addon'"'"'s manifest link>"]}'
 ```
+
+Or open `http://127.0.0.1:32410/` in a browser on the same computer: a settings page lists your
+addons, syncs them, updates them and changes their settings, with no commands.
 
 It talks to rex at `http://127.0.0.1:32400` unless you give `--rex`. rex shows nothing it hasn't
 been told the format of, so every title is checked once with ffprobe.

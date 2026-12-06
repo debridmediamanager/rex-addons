@@ -11,6 +11,8 @@ mod git;
 #[cfg(test)]
 mod internet_archive_tests;
 mod net;
+#[cfg(test)]
+mod peertube_podcasts_tests;
 mod probe;
 mod repos;
 #[cfg(test)]

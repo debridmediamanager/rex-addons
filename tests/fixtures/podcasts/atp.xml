@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Accidental Tech Podcast</title><link>https://atp.fm/</link><atom:link href="https://atp.fm/rss" rel="self" type="application/rss+xml"/><description>Three nerds discussing tech, Apple, programming, and loosely related matters.</description><language>en</language><copyright>Copyright 2013–2026 Accidental Tech Podcast</copyright><lastBuildDate>Thu, 03 Dec 2026 18:27:48 +0000</lastBuildDate><itunes:author>Marco Arment, Casey Liss, John Siracusa</itunes:author><itunes:subtitle>Three nerds discussing tech, Apple, programming, and loosely related matters.</itunes:subtitle><itunes:category text="Technology"/><itunes:image href="https://cdn.atp.fm/artwork"/><itunes:explicit>false</itunes:explicit><itunes:owner><itunes:name>Marco Arment</itunes:name></itunes:owner><item><guid isPermaLink="false">rmtruulqtgt4wgxk</guid><pubDate>Tue, 25 Nov 2025 19:23:59 +0000</pubDate><title>667: Wisdom and Treachery</title><itunes:title>Wisdom and Treachery</itunes:title><itunes:episode>667</itunes:episode><itunes:author>ATP</itunes:author><itunes:duration>01:55:29</itunes:duration><enclosure url="https://atp.fm/audio/rmtruulqtgt4wgxk/atp667.mp3" length="110875242" type="audio/mpeg"/><link>https://atp.fm/667</link><description><![CDATA[<ul>
+<li>Pre-show: Marco bought a new toy
+
+<ul>
+<li><a href="https://atp.fm/atp-diamond-dogs-talk-me-out-of-it-ii">ATP Diamond Dogs: Talk Me Out of It II</a></li>
+<li><a href="https://indieweb.social/@bryan/115607426546184618">Bryan&#8217;s toot</a>
+
+<ul>
+<li><a href="https://pen.tips">pen.tips</a></li>
+<li><a href="https://paperlike.com/products/paperlike-for-ipad">Paperlike 3</a></li>
+<li><a href="https://paperlike.com/products/pencil-tips">Paperlike Pencil Tips</a></li>
+</ul></li>
+</ul></li>
+<li>Follow-up:
+
+<ul>
+<li>macOS Tahoe 26.2 β3 seems to fix Electron slowdown (per <a href="https://avarayr.github.io/shamelectron/">shamelectron</a>)</li>
+<li><a href="https://www.bloomberg.com/news/newsletters/2025-11-23/apple-ios-27-snow-leopard-like-quality-focus-ai-features-tim-cook-retirement-mibq7jv8">Gurman says &#8220;not so fast, my friend&#8221;</a></li>
+<li>Gaming in ARM
+
+<ul>
+<li>Anti-cheat complications (via <a href="https://mastodon.au/@tquin/115587298588685555">Tyler</a>)</li>
+<li>Windows 11 on ARM (via David Gaw)</li>
+</ul></li>
+<li><a href="https://www.theverge.com/news/827607/openai-hardware-prototype-chatgpt-jony-ive-sam-altman">OpenAI Egg update</a>
+
+<ul>
+<li><a href="https://www.youtube.com/watch?v=bkCe6gpNutU">Interview video</a></li>
+<li><a href="https://mastodon.social/@fticus/115605925058051648">Fred T</a></li>
+</ul></li>
+<li><a href="https://arstechnica.com/gadgets/2025/11/testing-shows-apple-n1-wi-fi-chip-improves-on-older-broadcom-chips-in-every-way/">Apple N1 > Broadcom</a></li>
+<li>An iPhone camera cluster theory</li>
+<li><a href="https://9to5mac.com/2025/10/01/the-british-government-is-still-insisting-apple-has-to-create-a-backdoor-into-icloud/">The UK is still trying to <s>make fetch happen</s> get themselves a back door</a>
+
+<ul>
+<li><a href="https://www.ft.com/content/d101fd62-14f9-4f51-beff-ea41e8794265">Financial Times</a></li>
+</ul></li>
+</ul></li>
+<li><a href="https://www.bloomberg.com/news/newsletters/2025-11-09/apple-iphone-satellite-plans-image-texting-third-party-apps-low-cost-macbook-mhrq10p2">Apple Fitness+ is &#8220;Under Review&#8221;</a></li>
+<li><a href="https://www.youtube.com/watch?v=kLS5Cg_yNdM">Fast charging &amp; battery health</a>
+
+<ul>
+<li><a href="https://www.macrumors.com/2025/11/07/iphone-charging-battery-experiment/">Juli Clover summary @ MacRumors</a></li>
+</ul></li>
+<li>Ask ATP:
+
+<ul>
+<li>Now that Marco owns a restaurant, does he tip differently? (via Max Velasco Knott)</li>
+<li>What do we think about third-party packages? (via Eric Jacobsen)
+
+<ul>
+<li><a href="https://www.swift.org/blog/swift-collections/"><code>swift-collections</code></a></li>
+<li><a href="https://www.swift.org/blog/swift-async-algorithms/"><code>swift-async-algorithms</code></a></li>
+<li><a href="https://www.cpan.org/">CPAN</a></li>
+<li><a href="https://github.com/tevelee/SwiftUI-Flow">Flow</a></li>
+</ul></li>
+<li>Is organizing <code>/Applications</code> a poor choice? (via Nathan)</li>
+<li>Are our kids better than we are at video games yet? (via Omri Arbiv)
+
+<ul>
+<li><a href="https://www.cleverendeavourgames.com/ultimate-chicken-horse/">Ultimate Chicken Horse</a></li>
+<li><a href="https://songpop-party.com/">SongPop Party</a></li>
+<li><a href="https://store.steampowered.com/app/1229490/ULTRAKILL/">UltraKill</a></li>
+<li><a href="https://www.decisionproblem.com/paperclips/index2.html">Universal Paperclips</a></li>
+<li><a href="https://cookieclicker.com/">Cookie Clicker</a></li>
+</ul></li>
+</ul></li>
+<li>Post-show: The saga of Overcast episode images
+
+<ul>
+<li><a href="https://coreint.org/">Core Intuition</a></li>
+<li><a href="https://www.linode.com/products/object-storage/">Linode Object Storage</a></li>
+<li><a href="https://www.cloudflare.com/developer-platform/products/r2/">CloudFlare R2</a></li>
+</ul></li>
+<li><a href="https://atp.fm/join">Members-only</a> ATP Overtime: Should we ever be <em>forced</em> to put away our phones? (via Philip McDermott)</li>
+</ul>
+
+<p>Sponsored by:</p>
+
+<ul>
+<li><a href="https://zapier.com/atp">Zapier</a>: Put AI to work across your company&mdash;for real</li>
+<li><a href="https://go.pakaapparel.com/ATP">PAKA</a>: Performance apparel from alpaca fiber</li>
+<li><a href="https://on.auraframes.com/ATP">Aura Frames</a>: Frames for every memory, gifts for every occasion</li>
+</ul>
+
+<p><a href="https://atp.fm/join">Become a member</a> for ATP Overtime, ad-free episodes, member specials, and our early-release, unedited “bootleg” feed!</p>
+]]></description><itunes:subtitle>Egg! Egg! Egg!</itunes:subtitle></item><item><guid isPermaLink="false">eu9pmvrmme80x08t</guid><pubDate>Thu, 20 Nov 2025 19:49:05 +0000</pubDate><title>666: We Have Nothing That Hot</title><itunes:title>We Have Nothing That Hot</itunes:title><itunes:episode>666</itunes:episode><itunes:author>ATP</itunes:author><itunes:duration>01:41:53</itunes:duration><enclosure url="https://atp.fm/audio/eu9pmvrmme80x08t/atp666.mp3" length="98104311" type="audio/mpeg"/><link>https://atp.fm/666</link><description><![CDATA[<ul>
+<li>🗣️ New <a href="https://atp.fm/join">ATP Member&#8217;s</a> Special: <a href="https://atp.fm/atp-diamond-dogs-talk-me-out-of-it-ii">ATP Diamond Dogs: Talk Me Out of It II</a>
+
+<ul>
+<li><a href="https://atp.fm/atp-diamond-dogs-talk-me-out-of-it">ATP Diamond Dogs: Talk Me Out of It</a> &mdash; 16 October 2023</li>
+</ul></li>
+<li>Follow-up:
+
+<ul>
+<li>The origin of &#8220;diamond dogs&#8221; (via <a href="https://mastodon.social/@jwcounts/115565279563665341">Jared Counts</a>)
+
+<ul>
+<li><a href="https://en.wikipedia.org/wiki/Diamond_Dogs">Wikipedia</a></li>
+</ul></li>
+<li>Matte, glossy, glass, and nanotexture (via Johnny &#8220;Decimal&#8221; Noble)
+
+<ul>
+<li><a href="https://www.amazon.com/dp/B0FN8X4VMX?tag=marcoorg-20">Paperlike</a></li>
+<li><a href="https://www.amazon.com/dp/B0FCVFPCNT?tag=marcoorg-20">Rock Paper Pencil</a></li>
+</ul></li>
+<li>Steam Machine
+
+<ul>
+<li><a href="https://www.eurogamer.net/steam-machine-everything-we-know-about-valves-new-console#section-4">EuroGamer article about APU/GPU</a> (via <a href="https://mstdn.social/@dschaub/115547049426802818">DavidSchaub</a>)</li>
+</ul></li>
+<li>PlayStation 5 OS is FreeBSD-based (via <a href="https://mastodon.social/@jsnarvaez86/115548154741513118">Jesús Santaigo Narváez</a>)
+
+<ul>
+<li><a href="https://en.wikipedia.org/wiki/Berkeley_Software_Distribution">Wikipedia</a></li>
+<li><a href="https://www.psdevwiki.com/ps5/index.php?title=Kernel">PS Dev Wiki</a></li>
+</ul></li>
+<li>Steam Frame
+
+<ul>
+<li>Lenses (via <a href="https://mastodon.xyz/@mi/115549064566891679">Michael</a>)</li>
+<li><a href="https://vr-compare.com/compare?h1=qmdzGfchi&amp;h2=w8xCM-oPA&amp;h3=0q3goALzg&amp;h4=Odlfnpa2w">Spec chart</a> (via <a href="https://mastodon.social/@jamesoloughlin/115551568319809347">James O&#8217;Loughlin</a>)</li>
+<li><a href="https://files.mastodon.social/media_attachments/files/115/551/522/905/919/935/original/20182786368e6b52.webp">Top strap image</a></li>
+<li>Steam → Apple Vision Pro using <a href="https://github.com/polygraphene/ALVR">ALVR</a> (via Iain Wallace)
+
+<ul>
+<li><a href="https://www.reddit.com/r/VisionPro/comments/1bmn6gd/getting_started_with_alvr_on_vision_pro/">Guide on Reddit</a></li>
+</ul></li>
+</ul></li>
+<li>SteamOS
+
+<ul>
+<li>Is not universally supported (via <a href="https://mstdn.social/@dschaub/115547049426802818">DavidSchaub</a>)</li>
+<li>Alternatives (via <a href="https://hachyderm.io/@solemnmagus/115556394684645485">solmnmagus</a>)
+
+<ul>
+<li><a href="https://bazzite.gg/">Bazzite</a></li>
+<li><a href="https://cachyos.org/">CachyOS</a></li>
+</ul></li>
+<li>Anti-cheat considerations (via Julian Torres)</li>
+<li><a href="https://www.theverge.com/tech/823337/switching-linux-gaming-desktop-cachyos">Screw it, I&#8217;m installing Linux</a></li>
+</ul></li>
+<li>Steam strategy
+
+<ul>
+<li>Is Steam-on-ARM popular?
+
+<ul>
+<li><a href="https://store.steampowered.com/hwsurvey">Hardware survey</a> (via <a href="https://mastodon.online/@LarsBoris/115556856535258574">Lars Boris</a>)
+
+<ul>
+<li><a href="https://hachyderm.io/@avakining/115564133093497246">Additional thoughts from Ava</a></li>
+</ul></li>
+</ul></li>
+<li>Steam has only one person to answer to (via <a href="https://mastodon.social/@charlesesmith/115550778970803622">charlesesmith</a>)</li>
+</ul></li>
+<li><a href="https://www.cpubenchmark.net/single-thread/">Single thread performance ranking</a> (via <a href="https://mastodon.social/@stevenodb/115563763703429436">Steven Op de beeck</a>)</li>
+<li>&#8220;High-Res Antiglare&#8221; (via Adam Wunn)</li>
+</ul></li>
+<li>John mourns <a href="https://www.bloomberg.com/news/newsletters/2025-11-16/apple-s-iphone-road-map-iphone-air-2-iphone-18-mac-pro-future-tesla-carplay-mi1q4l2o">the recent news</a>
+
+<ul>
+<li>GPU issues (via <a href="https://mastodon.social/@colincornaby/115564123209506249">Colin Cornaby</a>)</li>
+<li>GeekBench Metal scores
+
+<ul>
+<li><a href="https://browser.geekbench.com/v6/compute/5222304">Mac Pro (2019) + AMD Radeon RX 6900 XT</a></li>
+<li><a href="https://browser.geekbench.com/v6/compute/5218471">Mac Studio (2025) + M3 Ultra</a></li>
+</ul></li>
+<li><a href="https://hypercritical.co/2013/03/08/the-case-for-a-true-mac-pro-successor">The Case for a True Mac Pro Successor</a></li>
+</ul></li>
+<li>Tim Cook to step down as early as next year
+
+<ul>
+<li><a href="https://www.nytimes.com/2021/04/05/opinion/apples-ceo-is-making-very-different-choices-from-mark-zuckerberg.html?showTranscript=1">Tim Cook &amp; Kara Swisher in 2021</a> (starts at 35:51)
+
+<ul>
+<li>As discussed in <a href="https://atp.fm/425">ATP #425: Hey Billionaire</a></li>
+</ul></li>
+<li><a href="https://www.ft.com/content/0d424625-f4f8-4646-9f6e-927c8cbe0e3e">Financial Times, 14 November 2025</a></li>
+<li><a href="https://daringfireball.net/linked/2025/11/15/ft-apple-tim-cook-succession">Gruber&#8217;s take</a></li>
+<li><a href="https://www.macrumors.com/2025/11/17/tim-cook-might-not-fully-retire/">Joe Rossignol @ Mac Rumors</a>
+
+<ul>
+<li><a href="https://s2.q4cdn.com/470004039/files/doc_downloads/Governance/Corporate-Governance-Guidelines.pdf">Apple Corporate Governance Guidelines</a>   </li>
+</ul></li>
+</ul></li>
+<li>Post-show: Declan discovers &#8220;<a href="https://en.wikipedia.org/wiki/HyperCard">HyperCard</a>&#8221;
+
+<ul>
+<li><a href="https://en.wikipedia.org/wiki/Rage-baiting">Rage-baiting</a></li>
+</ul></li>
+<li><a href="https://atp.fm/join">Members-only</a> ATP Overtime: <a href="https://apps.apple.com/">The App Store on the web</a>
+
+<ul>
+<li><a href="https://sixcolors.com/post/2025/11/the-app-store-now-has-a-pretty-sweet-solution-for-the-web/">Dan Moren @ Six Colors</a></li>
+<li><a href="https://mjtsai.com/blog/2025/11/03/web-version-of-the-app-store/">MJ Tsai</a></li>
+<li><a href="https://www.reddit.com/r/webdev/comments/1onnzlj/app_store_web_has_exposed_all_its_source_code/">Apple shipped its source maps</a>
+
+<ul>
+<li><a href="https://svelte.dev/">Svelte</a>    </li>
+</ul></li>
+<li>See also: <a href="https://maps.apple.com/">Apple Maps on the web</a>
+
+<ul>
+<li><a href="https://www.apple.com/newsroom/2024/07/apple-maps-on-the-web-launches-in-beta/">Announcement</a></li>
+</ul></li>
+<li>See also: <a href="https://podcasts.apple.com/">Apple Podcasts on the web</a>
+
+<ul>
+<li><a href="https://www.macrumors.com/2024/08/19/apple-podcasts-now-available-on-the-web/">Juli Clover @ MacRumors</a></li>
+</ul></li>
+</ul></li>
+</ul>
+
+<p>Sponsored by:</p>
+
+<ul>
+<li><a href="https://joindeleteme.com/ATP">DeleteMe</a>: Making it quick, easy and safe to remove your personal data online.</li>
+<li><a href="https://squarespace.com/atp">Squarespace</a>: Save 10% off your first purchase of a website or domain using code <strong>atp</strong>.</li>
+<li><a href="https://www.skims.com/">SKIMS</a>: Comfortable underwear, socks, t-shirts, leggings &amp; more.</li>
+</ul>
+
+<p><a href="https://atp.fm/join">Become a member</a> for ATP Overtime, ad-free episodes, member specials, and our early-release, unedited “bootleg” feed!</p>
+]]></description><itunes:subtitle>The rumored end of the Mac Pro, the rumored end of Tim Cook's CEO tenure, and the resurrection of matte screens.</itunes:subtitle></item></channel>
+</rss>

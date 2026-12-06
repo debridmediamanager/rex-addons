@@ -48,6 +48,42 @@ const TOO_BIG = "archive.org's list of its files is over 16 MB, more than an add
 
 const VIDEO = /\.(mp4|m4v|mkv|webm|ogv|mpeg|mpg|avi|mov)$/i;
 
+// What the app shows the person, as the sync's warnings, and the log. Each call runs in a fresh
+// sandbox, so this holds one sync's.
+const warnings = [];
+function warn(line) {
+  console.warn(line);
+  warnings.push(line);
+}
+
+// storage holds 16 MB. A few hundred shows' episodes and their probes can fill it, and a full
+// storage failed the whole sync: what does not fit is not kept (a probe is then rex-addons' to
+// make, a pick read again next sync), said once.
+let full = false;
+function keep(key, value) {
+  try {
+    storage.set(key, value);
+    return true;
+  } catch (error) {
+    if (!/storage is limited/.test(error.message)) throw error;
+    if (!full) warn(`storage is full (${error.message}): some probes and picks are not kept, and are made again at the next sync`);
+    full = true;
+    return false;
+  }
+}
+
+// What the next sync needs (which picks were asked, the episodes' numbers) is kept whatever it
+// takes: probes, which rex-addons can make again, give way to it.
+function keepSurely(key, value) {
+  if (keep(key, value)) return;
+  const probes = storage.keys("p:");
+  while (probes.length) {
+    for (const probe of probes.splice(-200)) storage.delete(probe);
+    if (keep(key, value)) return;
+  }
+  storage.set(key, value);
+}
+
 function seconds(length) {
   if (!length) return 0;
   const parts = String(length).split(":").map(Number);
@@ -348,7 +384,7 @@ async function fileOf(identifier) {
   const metadata = await metadataOf(identifier);
   if (metadata.is_dark || !Array.isArray(metadata.files)) return { skip: "not available" };
   const chosen = choose(metadata.files);
-  storage.set(`f:${identifier}`, chosen);
+  keep(`f:${identifier}`, chosen);
   return chosen;
 }
 
@@ -460,8 +496,8 @@ async function pickOf({ identifier, file: named, show }) {
     episodes: episodes.map((episode) => (episodes.length === 1 && !named ? { ...episode, summary: description || undefined } : episode)),
     show_summary: episodes.length > 1 || named ? description || undefined : undefined,
   };
-  storage.set(`m:${asked}`, pick);
-  if (pick.key !== asked) storage.set(`m:${pick.key}`, pick);
+  keep(`m:${asked}`, pick);
+  if (pick.key !== asked) keep(`m:${pick.key}`, pick);
   return pick;
 }
 
@@ -484,6 +520,13 @@ function link(identifier, file) {
 // Probing a film reads a little of it from archive.org, a second or two each. Past this budget a
 // sync stops probing, and rex-addons probes the rest itself, several at once.
 const PROBE_BUDGET_MS = 10 * 60 * 1000;
+// A call has 64 MB. 120 shows' 11,737 episodes went past it on 1.3.0 ("QuickJS library created a
+// unknown error"), and with their probes kept they still do. So a sync's answer carries at most this
+// much of probes (JSON, about 1,500 titles' worth; 8 MB of them went past it), the rest going
+// without for rex-addons to probe through open() and remember, and at most MAX_EPISODES episodes:
+// 11,737 took about 45 MB at their peak.
+const PROBES_IN_ANSWER = 4 << 20;
+const MAX_EPISODES = 12000;
 
 function text(html) {
   const plain = String(Array.isArray(html) ? html.join("\n") : html ?? "")
@@ -551,12 +594,6 @@ export default {
   async items(ctx) {
     const count = Math.max(0, Math.min(1000, Math.floor(Number(ctx.config.count ?? 100)) || 0));
     const { picks, refused } = picksOf(ctx.config.picks ?? []);
-    // What the app shows the person, as the sync's warnings, and the log.
-    const warnings = [];
-    const warn = (line) => {
-      console.warn(line);
-      warnings.push(line);
-    };
     for (const word of refused) warn(`${word}: not an archive.org link or identifier, left out`);
     if (picks.length > MAX_PICKS) warn(`only the first ${MAX_PICKS} of ${picks.length} films picked are synced`);
     picks.splice(MAX_PICKS);
@@ -565,18 +602,22 @@ export default {
     const seen = new Set();
     let probeUntil = Date.now() + PROBE_BUDGET_MS;
     // rex shows a title once it knows what is in it. A file never changes, so each is probed once.
+    let probeRoom = PROBES_IN_ANSWER;
     const probed = async (key, identifier, file) => {
+      if (probeRoom <= 0) return undefined;
       let probe = storage.get(`p:${key}`);
       if (!probe && Date.now() < probeUntil) {
         try {
           probe = await ffprobe(link(identifier, file));
-          storage.set(`p:${key}`, probe);
+          keep(`p:${key}`, probe);
         } catch (error) {
           console.warn(`${key}: ${error.message}`);
           // Without ffprobe on this host, none will work: leave them all to rex-addons.
           if (/not available/.test(error.message)) probeUntil = 0;
         }
       }
+      if (probe) probeRoom -= JSON.stringify(probe).length;
+      if (probeRoom <= 0) console.warn(`probes for ${PROBES_IN_ANSWER >> 20} MB of titles sent: rex-addons probes the rest itself`);
       return probe;
     };
     const add = async (key, identifier, file, about) => {
@@ -606,6 +647,7 @@ export default {
     };
     // An episode: on the show its source names, with no ids (archive.org knows none), so rex puts
     // it in a TV library under a show of that name, on its season and number.
+    const described = new Set();
     const addEpisode = async (episode) => {
       if (seen.has(episode.key)) return;
       seen.add(episode.key);
@@ -613,7 +655,7 @@ export default {
       const extension = file.split(".").pop().toLowerCase();
       const name = (episode.key === identifier ? identifier : rootOf(episode, identifier)).replace(/\.[^.]+$/, "");
       // The id names the original file; open() plays the one archive.org made of it.
-      if (episode.key !== identifier && `${identifier}/${file}` !== episode.key) storage.set(`e:${episode.key}`, file);
+      if (episode.key !== identifier && `${identifier}/${file}` !== episode.key) keepSurely(`e:${episode.key}`, file);
       else if (storage.get(`e:${episode.key}`)) storage.delete(`e:${episode.key}`);
       const item = {
         id: `ia-${episode.key}`,
@@ -629,9 +671,12 @@ export default {
           summary: episode.summary,
           date: episode.date,
           thumb: episode.thumb ? link(identifier, episode.thumb) : `https://archive.org/services/img/${identifier}`,
-          show: episode.show_display,
+          // The show's summary and poster once a sync, on its first episode: an empty field says
+          // nothing to rex, and on each of thousands of episodes its summary was most of the answer.
+          show: described.has(episode.show) ? { title: episode.show } : episode.show_display,
         },
       };
+      described.add(episode.show);
       const probe = await probed(episode.key, identifier, file);
       if (probe) item.media_info = probe;
       items.push(item);
@@ -642,6 +687,7 @@ export default {
     // Each pick's titles, by what the person typed.
     const keysOf = new Map();
     const episodes = [];
+    const picked = new Set();
     let playing = 0;
     let failed = false;
     for (const asked of picks) {
@@ -655,7 +701,7 @@ export default {
         if (/over 16 MB/.test(error.message)) {
           // Not tried again each sync: what it brought before stays, until it is looked at again.
           const now = Math.floor(Date.now() / 1000);
-          storage.set(`m:${typed}`, before && !before.skip ? { ...before, rules: PICK_RULES, read: now + RECHECK_TOO_BIG - REREAD_SHOWS } : { rules: PICK_RULES, skip: TOO_BIG, read: now });
+          keepSurely(`m:${typed}`, before && !before.skip ? { ...before, rules: PICK_RULES, read: now + RECHECK_TOO_BIG - REREAD_SHOWS } : { rules: PICK_RULES, skip: TOO_BIG, read: now });
           pick = before && !before.skip ? before : { skip: TOO_BIG };
           warn(`${typed}: ${TOO_BIG}, left out; looked at again in ${RECHECK_TOO_BIG / 86400} days`);
           if (pick.skip) continue;
@@ -678,7 +724,8 @@ export default {
         keysOf.set(typed, pick.episodes.map((episode) => episode.key));
         for (const episode of pick.episodes) {
           kept.add(episode.key);
-          if (episodes.some((e) => e.key === episode.key)) continue;
+          if (picked.has(episode.key)) continue;
+          picked.add(episode.key);
           episodes.push({ ...episode, identifier: pick.identifier, show: asked.show || episode.show, show_summary: pick.show_summary });
         }
         continue;
@@ -687,11 +734,19 @@ export default {
       await add(pick.key, pick.identifier, pick.file, pick);
     }
     const shows = placed(episodes, storage.get("numbers") ?? {});
-    if (Object.keys(shows.numbers).length) storage.set("numbers", shows.numbers);
+    if (Object.keys(shows.numbers).length) keepSurely("numbers", shows.numbers);
     else storage.delete("numbers");
-    for (const episode of shows.episodes) {
+    if (shows.episodes.length > MAX_EPISODES) {
+      warn(`only the first ${MAX_EPISODES} of the ${shows.episodes.length} episodes picked are synced: more do not fit in the memory an addon has`);
+    }
+    for (const episode of shows.episodes.slice(0, MAX_EPISODES)) {
       await addEpisode(episode);
     }
+    // Done with: the picks' episodes are as large again as the titles made of them.
+    const episodeCount = episodes.length;
+    const showCount = new Set(episodes.map((e) => e.show)).size;
+    episodes.length = 0;
+    shows.episodes.length = 0;
 
     let docs = [];
     if (count > 0) {
@@ -728,13 +783,14 @@ export default {
       listedPlayable++;
       await add(identifier, identifier, chosen.file, doc);
     }
-    // Forget films neither the list nor the picks hold, so storage does not grow forever.
-    for (const old of storage.get("listed") ?? []) {
-      if (!kept.has(old)) ["f", "p", "m", "e"].forEach((kind) => storage.delete(`${kind}:${old}`));
+    // Forget films and episodes neither the list nor the picks hold, so storage does not grow
+    // forever. (1.3.0 kept a list of them, "listed": as large again as their ids.)
+    for (const kind of ["f", "p", "m", "e"]) {
+      for (const old of storage.keys(`${kind}:`)) if (!kept.has(old.slice(2))) storage.delete(old);
     }
-    storage.set("listed", [...kept]);
+    storage.delete("listed");
     if (picks.length) console.log(`${playing} of ${picks.length} films picked can be played`);
-    if (episodes.length) console.log(`${episodes.length} episodes of ${new Set(episodes.map((e) => e.show)).size} shows picked`);
+    if (episodeCount) console.log(`${episodeCount} episodes of ${showCount} shows picked`);
     if (count > 0) console.log(`${listedPlayable} of ${docs.length} films have one playable video`);
 
     // An empty answer changes nothing in rex, so the films from before would stay: say why instead.
@@ -756,7 +812,7 @@ export default {
     for (const [typed, keys] of keysOf) {
       if (!wasAsked(typed, keys)) restore.push(...keys.map((key) => `ia-${key}`).filter((id) => shown.has(id)));
     }
-    storage.set("asked", picks.map((asked) => (asked.file ? `${asked.identifier}/${asked.file}` : asked.identifier)));
+    keepSurely("asked", picks.map((asked) => (asked.file ? `${asked.identifier}/${asked.file}` : asked.identifier)));
     storage.delete("brought");
     const answer = { items, warnings, restore };
     if (failed) answer.sync_again_in = RETRY_PICKS;

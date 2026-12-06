@@ -571,7 +571,10 @@ fn single_broadcasts_join_their_show() {
     assert_eq!(one["path"], "internet-archive/superstars11087/superstars11087.mp4");
     assert_eq!((&one["display"]["title"], &one["display"]["date"]), (&json!("January 10, 1987"), &json!("1987-01-10")));
     assert!(one["display"]["summary"].as_str().unwrap().starts_with("Junkyard Dog"), "{one}");
-    assert_eq!(one["display"]["show"]["poster"], format!("{}/services/img/wwf-superstars-s1", rig.base));
+    // The show's poster is its first item's; said on the show's first episode, the others name it only.
+    let shown: Vec<_> = items.iter().filter(|item| item["name"] == "WWF Superstars").collect();
+    assert_eq!(shown[0]["display"]["show"]["poster"], format!("{}/services/img/wwf-superstars-s1", rig.base));
+    assert!(shown[1..].iter().all(|item| item["display"]["show"] == json!({"title": "WWF Superstars"})), "{shown:#?}");
     assert_eq!(placement(by_id(items, "ia-wwf-superstars-january-5-1997")), ("WWF Superstars".into(), 1997, 105));
     assert_eq!(placement(by_id(items, "ia-1986-01-04-e-330-mid-south-wrestling")), ("Mid South Wrestling".into(), 1986, 104));
     assert_eq!(placement(by_id(items, "ia-nwa-georgia-championship-wrestling-february-28th-1982")), ("NWA Georgia Championship Wrestling".into(), 1982, 228));
@@ -935,4 +938,58 @@ fn a_pick_too_big_to_read_is_left_out_for_a_week() {
     let later = rig.answer(config).unwrap();
     assert_eq!(rig.hits("/metadata/2015BaseballJune").len(), 2);
     assert_eq!(ids(later["items"].as_array().unwrap()), ["ia-2015BaseballJune", "ia-NightOfTheLivingDeadTrailer"]);
+}
+
+/// What ffprobe() answered for Bonanza_pd's MP4 (2,750 bytes of JSON, as most are), as storage
+/// keeps a probe.
+fn probe() -> Json {
+    serde_json::from_slice(&std::fs::read(fixtures().join("probe-Bonanza_pd.json")).unwrap()).unwrap()
+}
+
+/// A storage near its 16 MB, as a few hundred shows' probes make it: what does not fit is not
+/// kept, with a warning, and the sync works. On 1.3.0 storing the pick threw, so the pick was
+/// "tried again in 5 minutes" forever and its titles left rex. A stand-in for 5,800 real probes:
+/// each of Dragnet's 56 episodes' kept probe is the real one padded until storage is full.
+#[test]
+fn a_full_storage_leaves_things_unkept_not_the_sync_failed() {
+    let rig = rig!("full");
+    rig.items(json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]}));
+    // Each episode's probe padded until storage is full to the last few hundred bytes.
+    let probe = probe();
+    let filled = rig.inside(&format!(
+        "const probe = {probe}; const keys = storage.get('m:Dragnet1951').episodes.map((e) => `p:${{e.key}}`); \
+         for (const key of storage.keys()) if (key !== 'asked') storage.delete(key); \
+         const fits = (key, size) => {{ try {{ storage.set(key, {{...probe, padding: 'x'.repeat(size)}}); return true; }} catch (e) {{ return false; }} }}; \
+         for (const key of keys) {{ let low = 0, high = 300000; if (!fits(key, low)) break; \
+           while (high - low > 64) {{ const mid = (low + high) >> 1; if (fits(key, mid)) low = mid; else high = mid; }} fits(key, low); }} \
+         return storage.keys('p:').length;"
+    ));
+    assert!(filled.as_i64().unwrap() >= 50, "{filled}");
+    let answer = rig.answer(json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]})).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 57, "{answer:#}");
+    assert!(answer.get("sync_again_in").is_none(), "{answer:#}");
+    let warnings = answer["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert!(warnings[0].as_str().unwrap().starts_with("storage is full"), "{warnings:#?}");
+    // What the next sync needs is kept, and it works as well.
+    assert_eq!(rig.inside("return storage.get('asked');"), json!(["Dragnet1951", "his_girl_friday"]));
+    assert_eq!(rig.items(json!({"count": 0, "picks": ["Dragnet1951", "his_girl_friday"]})).len(), 57);
+}
+
+/// More episodes than fit in an addon's 64 MB are cut, with a warning, and the probes an answer
+/// carries are capped too, rather than the sync failing as 120 shows' 11,737 episodes did on 1.3.0
+/// (scaled: wwf-1999-complete-collection's 240 episodes against a cap of 100, and 60 kB of probes).
+#[test]
+fn a_large_pick_set_is_cut_with_a_warning() {
+    let rig = rig!("large");
+    let source = rig.source().replace("const MAX_EPISODES = 12000;", "const MAX_EPISODES = 100;").replace("const PROBES_IN_ANSWER = 4 << 20;", "const PROBES_IN_ANSWER = 60000;");
+    let probe = probe();
+    rig.inside(&format!("const probe = {probe}; for (const key of ['1999-01-04 WWF RAW is WAR', '1999-01-11 WWF RAW is WAR']) storage.set(`p:wwf-1999-complete-collection/${{key}}.mp4`, probe); return null;"));
+    let answer = rig.run(&source, "items", &[json!({"config": {"count": 0, "picks": ["wwf-1999-complete-collection"]}})]).unwrap();
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 100);
+    assert_eq!(answer["warnings"], json!(["only the first 100 of the 240 episodes picked are synced: more do not fit in the memory an addon has"]));
+    let probed = items.iter().filter(|item| item.get("media_info").is_some()).count();
+    assert!(probed >= 1 && probed <= 22, "{probed} titles carry a probe");
 }

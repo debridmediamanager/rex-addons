@@ -158,6 +158,12 @@ fn check(folder: &Path, config: Option<&str>, open: Option<&str>, ffprobe: Optio
         for why in &page.left_out {
             failed = fail(&app::masked(&id, why));
         }
+        for why in &page.notes {
+            note(&format!("the addon says: {}", app::masked(&id, why)));
+        }
+        if let Some(seconds) = page.again_in {
+            note(&format!("the addon asks to be synced again in {seconds} s"));
+        }
         titles += page.items.len();
         unprobed += page.items.iter().filter(|item| !item.get("media_info").is_some_and(Json::is_object)).count();
         removed.extend(page.removed);

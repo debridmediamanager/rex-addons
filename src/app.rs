@@ -200,6 +200,8 @@ pub struct Addon {
     pub force: bool,
     /// Asked for while one was running (new settings): run again when it ends, for this reason.
     pub again: Option<&'static str>,
+    /// When the addon asked to be synced again (`sync_again_in`), before its refresh is due.
+    pub sooner: Option<u64>,
     pub attempted: Option<Instant>,
     /// How long after a failed sync the next one runs: RETRY, or what the addon asked for.
     pub retry: Duration,
@@ -642,7 +644,8 @@ impl App {
                     (true, None, _) => Some("retry"),
                     // Installed, or updated, and not synced since.
                     (false, None, None) => Some("install"),
-                    (false, _, Some(last)) => (now() >= last + a.manifest.refresh_minutes * 60).then_some("schedule"),
+                    (false, _, Some(last)) if now() >= last + a.manifest.refresh_minutes * 60 => Some("schedule"),
+                    (false, _, Some(_)) => a.sooner.is_some_and(|at| now() >= at).then_some("retry"),
                     (false, Some(at), None) => (at.elapsed() >= RETRY).then_some("retry"),
                 };
                 Some((a.manifest.id.clone(), reason?))
@@ -676,6 +679,10 @@ impl App {
                 addon.items = items;
                 addon.held = held;
                 addon.error = None;
+                addon.sooner = run.again_in.map(|seconds| now() + seconds);
+                if let Some(seconds) = run.again_in {
+                    log(id, &format!("the addon asked to be synced again in {seconds} s"));
+                }
                 let what = if every { "every title" } else { "changes only" };
                 let pages = if run.pages > 1 { format!(", {} pages", run.pages) } else { String::new() };
                 match addon.provides("content") {
@@ -756,7 +763,7 @@ impl App {
         let (mut part, mut fresh, mut held, mut removed) = (0, HashMap::new(), BTreeSet::new(), Vec::new());
         let (full, mut seen) = (run.full, Seen::default());
         let paged = pages(&env, ctx, &manifest, full, &deleted, &mut seen, |page, last| {
-            let Page { mut items, left_out, partial, removed: gone, .. } = page;
+            let Page { mut items, left_out, partial, removed: gone, notes, restored, again_in, .. } = page;
             if run.pages == 0 {
                 if let Some(addon) = self.addons.lock().unwrap().get_mut(id) {
                     (addon.warned, addon.warnings) = (0, Vec::new());
@@ -766,13 +773,29 @@ impl App {
                 self.register(id, &manifest, &provides)?;
             }
             run.pages += 1;
+            run.again_in = match (run.again_in, again_in) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             removed.extend(gone);
+            if !restored.is_empty() {
+                if let Some(addon) = self.addons.lock().unwrap().get_mut(id) {
+                    for item in &restored {
+                        addon.deleted.remove(item);
+                    }
+                    save_state(self, addon);
+                }
+                for item in &restored {
+                    log(id, &format!("{item}, deleted in a Plex app, is brought back: the addon asked for it again"));
+                }
+            }
             let left_out = [left_out, self.prepare(id, &mut items, partial)?].concat();
             for why in &left_out {
                 warn(id, why);
             }
             if let Some(addon) = self.addons.lock().unwrap().get_mut(id) {
-                warned(addon, left_out);
+                // The addon's own notes are in its log already.
+                warned(addon, [notes, left_out].concat());
             }
             if partial {
                 return self.upsert(id, &items);
@@ -1709,6 +1732,8 @@ struct Run {
     full: bool,
     answered: bool,
     pages: usize,
+    /// The soonest `sync_again_in` a page asked for, in seconds.
+    again_in: Option<u64>,
 }
 
 /// One answer of `items()`, checked: the titles kept, why each entry left out was, and for a
@@ -1719,6 +1744,12 @@ pub struct Page {
     pub partial: bool,
     pub removed: Vec<String>,
     pub next: Option<Json>,
+    /// What the addon itself says it left out (`warnings`), shown with the sync's warnings.
+    pub notes: Vec<String>,
+    /// Ids a person deleted in a Plex app that this answer brings back (`restore`) and holds.
+    pub restored: Vec<String>,
+    /// Seconds after which the addon asks to be synced again (`sync_again_in`), within RETRY_AFTER.
+    pub again_in: Option<u64>,
 }
 
 /// What a sync's pages returned so far: each id and path once over all of them, the bytes the
@@ -1763,6 +1794,7 @@ pub fn pages(env: &Env, mut ctx: Json, manifest: &Manifest, full: bool, deleted:
 /// titles are kept to what rex can take: objects with an `id` and a relative `path`, each id and
 /// path once over every page, none a person deleted.
 pub fn page_of(returned: Json, manifest: &Manifest, full: bool, seen: &mut Seen, deleted: &BTreeSet<String>) -> Result<Page, String> {
+    let (mut notes, mut restore, mut again_in) = (Vec::new(), Vec::new(), None);
     let (list, partial, removed, next) = match returned {
         Json::Array(list) => (list, false, Vec::new(), None),
         Json::Object(mut answer) => {
@@ -1782,6 +1814,20 @@ pub fn page_of(returned: Json, manifest: &Manifest, full: bool, seen: &mut Seen,
                 }
                 Some(_) => return Err("items(): removed must be a list of ids".into()),
             };
+            let texts = |key: &str, answer: &mut Map<String, Json>| match answer.remove(key) {
+                None | Some(Json::Null) => Ok(Vec::new()),
+                Some(Json::Array(list)) if list.iter().all(Json::is_string) => Ok(list.into_iter().filter_map(|t| t.as_str().map(str::to_string)).collect()),
+                Some(_) => Err(format!("items(): {key} must be a list of text")),
+            };
+            notes = texts("warnings", &mut answer)?.into_iter().map(|note| format!("{note:.300}")).collect();
+            restore = texts("restore", &mut answer)?;
+            again_in = match answer.remove("sync_again_in") {
+                None | Some(Json::Null) => None,
+                Some(Json::Number(n)) if n.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) => {
+                    Some((n.as_f64().unwrap() as u64).clamp(RETRY_AFTER.0, RETRY_AFTER.1))
+                }
+                Some(_) => return Err("items(): sync_again_in must be a number of seconds".into()),
+            };
             (list, partial, removed, answer.remove("next").filter(|next| !next.is_null()))
         }
         _ => return Err("items() must return a list".into()),
@@ -1794,7 +1840,7 @@ pub fn page_of(returned: Json, manifest: &Manifest, full: bool, seen: &mut Seen,
     }
     seen.partial = Some(partial);
     seen.kept += removed.iter().map(String::len).sum::<usize>();
-    let (mut kept, mut left_out) = (Vec::new(), Vec::new());
+    let (mut kept, mut left_out, mut restored) = (Vec::new(), Vec::new(), Vec::new());
     for entry in list {
         let why = match &entry {
             Json::Object(item) => match (item.get("id").and_then(Json::as_str), item.get("path").and_then(Json::as_str)) {
@@ -1814,7 +1860,17 @@ pub fn page_of(returned: Json, manifest: &Manifest, full: bool, seen: &mut Seen,
         };
         match (why, entry) {
             (Some(why), _) => left_out.push(why),
-            (None, Json::Object(item)) if !deleted.contains(item["id"].as_str().unwrap_or_default()) => kept.push(item),
+            (None, Json::Object(item)) => {
+                let item_id = item["id"].as_str().unwrap_or_default().to_string();
+                // A deleted title comes back only when this answer both holds it and asks for it.
+                if deleted.contains(&item_id) {
+                    if !restore.contains(&item_id) {
+                        continue;
+                    }
+                    restored.push(item_id);
+                }
+                kept.push(item)
+            }
             _ => {}
         }
     }
@@ -1824,7 +1880,7 @@ pub fn page_of(returned: Json, manifest: &Manifest, full: bool, seen: &mut Seen,
     if seen.kept > MAX_KEPT {
         return Err(format!("items() returned more than {} MB of ids and paths: at most {} MB a sync", MAX_KEPT >> 20, MAX_KEPT >> 20));
     }
-    Ok(Page { items: kept, left_out, partial, removed, next })
+    Ok(Page { items: kept, left_out, partial, removed, next, notes, restored, again_in })
 }
 
 /// Adds to the addon's warnings: each counted, the first few kept, masked and cut short.
@@ -1916,6 +1972,7 @@ fn load(path: &Path) -> Result<Addon, String> {
         syncing: false,
         force: false,
         again: None,
+        sooner: None,
         attempted: None,
         retry: RETRY,
         opened: HashMap::new(),
@@ -2671,6 +2728,55 @@ mod sync_tests {
         assert!(app.start_sync("plan", true, "manual"));
         assert_eq!(wait_idle(&app, "plan")["items"], 3);
         assert_eq!(rex.lock().unwrap().items.keys().cloned().collect::<Vec<_>>(), ["t0", "t1", "t2"]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// An answer may say what the addon left out (`warnings`, shown with the sync's), bring back
+    /// titles deleted in a Plex app that it holds (`restore`), and ask for a sync sooner than its
+    /// refresh (`sync_again_in`, within RETRY_AFTER).
+    #[test]
+    fn an_answer_warns_restores_and_asks_to_sync_again() {
+        let (url, rex) = fake_rex();
+        let (app, data) = planned("restore", &url);
+        plan(&app, json!({"full": [{"items": titles(0..6)}]}));
+        assert_eq!(synced(&app)["items"], 6);
+        app.delete_item("plan", "t1");
+        app.delete_item("plan", "t2");
+        app.addons.lock().unwrap().get_mut("plan").unwrap().full_due = true;
+        synced(&app);
+        assert_eq!(rex.lock().unwrap().items.keys().cloned().collect::<Vec<_>>(), ["t0", "t3", "t4", "t5"]);
+        assert_eq!(app.addons.lock().unwrap()["plan"].sooner, None);
+        let but_t2 = [titles(0..2).as_array().unwrap().clone(), titles(3..6).as_array().unwrap().clone()].concat();
+
+        // t1 asked for again comes back; t2 asked for but not in the answer stays deleted.
+        plan(&app, json!({"full": [{"items": but_t2, "restore": ["t1", "t2"], "warnings": ["x: not a film, left out"], "sync_again_in": 5}]}));
+        app.addons.lock().unwrap().get_mut("plan").unwrap().full_due = true;
+        let status = synced(&app);
+        assert_eq!(status["warnings"], json!({"count": 1, "first": ["x: not a film, left out"]}));
+        assert_eq!(rex.lock().unwrap().items.keys().cloned().collect::<Vec<_>>(), ["t0", "t1", "t3", "t4", "t5"]);
+        assert_eq!(app.addons.lock().unwrap()["plan"].deleted, BTreeSet::from(["t2".to_string()]));
+        // Kept across a restart.
+        let again = App::new(data.clone(), "http://127.0.0.1:9".into(), "127.0.0.1:9".parse().unwrap(), None, None);
+        assert_eq!(again.addons.lock().unwrap()["plan"].deleted, BTreeSet::from(["t2".to_string()]));
+        drop(again);
+        // 5 s is raised to the least wait, 60 s; once it has passed the addon is due again.
+        let sooner = app.addons.lock().unwrap()["plan"].sooner.unwrap();
+        assert!((now() + 55..=now() + 60).contains(&sooner), "{sooner}");
+        assert!(app.due().is_empty());
+        app.addons.lock().unwrap().get_mut("plan").unwrap().sooner = Some(now() - 1);
+        assert_eq!(app.due(), [("plan".to_string(), "retry")]);
+        // A sync that asks for nothing clears it.
+        plan(&app, json!({"full": [{"items": titles(0..6)}]}));
+        synced(&app);
+        assert_eq!(app.addons.lock().unwrap()["plan"].sooner, None);
+
+        let none = BTreeSet::new();
+        let manifest = Manifest::parse(&json!({"id": "a", "name": "A", "version": "1", "host": "0.8"})).unwrap();
+        let page = |returned: Json| page_of(returned, &manifest, true, &mut Seen::default(), &none);
+        assert_eq!(page(json!({"items": [], "warnings": "x"})).err().unwrap(), "items(): warnings must be a list of text");
+        assert_eq!(page(json!({"items": [], "restore": [1]})).err().unwrap(), "items(): restore must be a list of text");
+        assert_eq!(page(json!({"items": [], "sync_again_in": "soon"})).err().unwrap(), "items(): sync_again_in must be a number of seconds");
+        assert_eq!(page(json!({"items": [], "sync_again_in": 999999})).unwrap().again_in, Some(86400));
         let _ = std::fs::remove_dir_all(&data);
     }
 

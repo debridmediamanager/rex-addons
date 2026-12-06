@@ -60,6 +60,7 @@ repository's list. rex-addons 0.1 doesn't know the field.
 | `0.6` | `storage.keys`, `TextEncoder`, `TextDecoder`, `crypto`, `md5` and bytes in `hash` and `hmac`, `ctx.host`, `ctx.addon`, `ctx.reason`, `RETRY_AFTER` | Not checked: it installs, and fails where it uses them on an older rex-addons (`RETRY_AFTER` is just an error there, tried again in 5 minutes) |
 | `0.7` | `host` settings | Installing refuses it |
 | `0.8` | `items()` in pages and with changes only: `{items, next}`, `{partial, items, removed}`, `ctx.cursor`, `ctx.full`, `ctx.last_sync` ([a large library](#a-large-library)) | Not checked at install, as a return value can't be: the sync fails, here with `items() returned {items: [...]}, which needs "host": "0.8" in the manifest`, on an older rex-addons with `items() must return a list` |
+| `0.10` | In an `{items}` answer: `warnings`, `restore` and `sync_again_in` ([what an answer can say](#what-an-answer-can-say)) | Not checked: an older rex-addons from 0.8 on ignores them |
 | `0.9` | Nothing: it removes Spotify pairing (`"sign_in": {"kind": "spotify"}`), the `spotify` global and `--device-name`'s use. Spotify signs in [with a code](#signing-in-with-a-code) and is read with `fetch` ([Listing a Spotify library](spotify.md)) | An addon of `"kind": "spotify"` is [an older sign-in kind](#an-older-sign-in-kind) |
 
 A setting's `help` needs no `host`: an older rex-addons doesn't show it.
@@ -377,7 +378,27 @@ The rest:
   rex's own guard.
 - A title whose `path` another title already has is left out, as rex would refuse it: move or
   remove the other one in an earlier sync.
-- A title a person deleted in a Plex app stays left out.
+- A title a person deleted in a Plex app stays left out, unless the answer asks for it in
+  `restore` ([what an answer can say](#what-an-answer-can-say)).
+
+### What an answer can say
+
+An `{items}` answer (`"host": "0.8"`, so the object shape is taken) may also carry, from
+rex-addons 0.10 on, which an older one ignores:
+
+- `warnings`: lines of text about what the addon left out and why, such as
+  `"his_girl_frday: archive.org has no item of that identifier, left out"`. They are counted and
+  shown with the sync's own `warnings`, which the app shows on the addon, so a person sees what
+  they asked for and didn't get. Each is cut to 300 characters; print them with `console.warn`
+  too, for the log and for an older rex-addons.
+- `restore`: ids of titles a person deleted in a Plex app that the addon brings back, because the
+  person asked for them again in its settings (such as a film added again to a list). Only an id
+  that is in the same answer's `items` comes back; any other stays deleted. Don't restore what
+  the person didn't ask for again: deleting in Plex is how they say they don't want it.
+- `sync_again_in`: seconds after which the addon wants another sync, sooner than its
+  `refresh_minutes`, kept between 60 and 86,400: say when a website failed for part of the list
+  and the rest is synced. The sync it asks for gets `ctx.reason` `retry`. A sync that doesn't ask
+  clears it.
 
 ### Costly work per title
 

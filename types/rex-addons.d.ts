@@ -1,4 +1,4 @@
-// What an addon's main.js can use inside rex-addons 0.9, for your editor: autocomplete and, with
+// What an addon's main.js can use inside rex-addons 0.10, for your editor: autocomplete and, with
 // `// @ts-check` at the top of main.js, a warning where code uses something that isn't there.
 // Plain JavaScript (ES2022) plus the globals below, and nothing else: no DOM, no Node, no timers.
 // The guide: https://github.com/debridmediamanager/rex-addons/blob/main/docs/writing-addons.md
@@ -144,6 +144,12 @@ interface ItemsPage {
   items: Item[];
   next?: any;
   partial?: false;
+  /** What the addon left out and why, shown with the sync's warnings (rex-addons 0.10; ignored before). */
+  warnings?: string[];
+  /** Ids in `items` a person deleted in a Plex app and asked for again: they come back (rex-addons 0.10). */
+  restore?: string[];
+  /** Seconds after which to sync again, sooner than `refresh_minutes`; 60 to 86400 (rex-addons 0.10). */
+  sync_again_in?: number;
 }
 
 /**

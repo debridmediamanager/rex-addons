@@ -662,8 +662,11 @@ export default {
       const { identifier, file } = episode;
       const extension = file.split(".").pop().toLowerCase();
       const name = (episode.key === identifier ? identifier : rootOf(episode, identifier)).replace(/\.[^.]+$/, "");
-      // The id names the original file; open() plays the one archive.org made of it.
-      if (episode.key !== identifier && `${identifier}/${file}` !== episode.key) keepSurely(`e:${episode.key}`, file);
+      // The id names the original file, and open() plays the one archive.org made of it; or it is
+      // the item's own, kept from when this was its only video, and open() plays this one, not the
+      // item's best.
+      const plays = episode.key === identifier ? storage.get(`m:${identifier}`)?.file : episode.key.slice(identifier.length + 1);
+      if (plays !== file) keepSurely(`e:${episode.key}`, file);
       else if (storage.get(`e:${episode.key}`)) storage.delete(`e:${episode.key}`);
       const item = {
         id: `ia-${episode.key}`,
@@ -832,7 +835,9 @@ export default {
     // A file the person picked by its link, or an episode of an item of several: named in the id,
     // which names the original file; it plays the MP4 archive.org made of it, if there is one.
     const at = key.indexOf("/");
-    if (at > 0) return { url: link(key.slice(0, at), storage.get(`e:${key}`) ?? key.slice(at + 1)) };
+    const file = storage.get(`e:${key}`);
+    if (file) return { url: link(at > 0 ? key.slice(0, at) : key, file) };
+    if (at > 0) return { url: link(key.slice(0, at), key.slice(at + 1)) };
     const pick = storage.get(`m:${key}`);
     if (pick?.file) return { url: link(pick.identifier, pick.file) };
     const chosen = await fileOf(key);

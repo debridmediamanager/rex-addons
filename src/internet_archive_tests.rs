@@ -1010,3 +1010,24 @@ fn files_naming_no_show_are_the_items_own() {
     assert!(items.iter().all(|item| item.get("part").is_none()), "{items:#?}");
     assert_eq!(rig.inside("return numbering(\"Blake's 7 S01E01 The Way Back\", false);")["show"], "Blake's 7");
 }
+
+/// An item of one video that grows: its video keeps the item's id it had (and its watch history)
+/// and plays itself, not the best of the item's videos, which open() played for an id with no file
+/// in it. `one/KolchakTheNightStalker.json` is the recording trimmed to Chopper; Bad Medicine is the
+/// best of the four in `later/`.
+#[test]
+fn an_item_that_grows_keeps_its_first_video_playing() {
+    let rig = rig!("grows");
+    let config = json!({"count": 0, "picks": ["Kolchak: The Night Stalker: KolchakTheNightStalker"]});
+    rig.serve("KolchakTheNightStalker", Some(Served::File(fixtures().join("one/KolchakTheNightStalker.json"))));
+    assert_eq!(ids(&rig.items(config.clone())), ["ia-KolchakTheNightStalker"]);
+    let chopper = format!("{}/download/KolchakTheNightStalker/Chopper/avi/KOLCHAK_DISC4/KOLCHAK_DISC4.Title7.mp4", rig.base);
+    assert_eq!(rig.open("ia-KolchakTheNightStalker").unwrap()["url"], chopper);
+    rig.serve("KolchakTheNightStalker", Some(Served::File(fixtures().join("later/KolchakTheNightStalker.json"))));
+    rig.inside("const m = storage.get('m:KolchakTheNightStalker'); storage.set('m:KolchakTheNightStalker', {...m, read: m.read - 20 * 3600}); return null;");
+    let items = rig.items(config);
+    assert_eq!(items.len(), 4);
+    assert_eq!(by_id(&items, "ia-KolchakTheNightStalker")["path"], "internet-archive/KolchakTheNightStalker/KolchakTheNightStalker.mp4");
+    assert_eq!(rig.open("ia-KolchakTheNightStalker").unwrap()["url"], chopper);
+    by_id(&items, "ia-KolchakTheNightStalker/Bad Medicine/avi/KOLCHAK_DISC2/Bad Medicine.avi");
+}

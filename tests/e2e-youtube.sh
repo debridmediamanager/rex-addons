@@ -148,7 +148,10 @@ start_host() {
 synced() {
     local before last
     before=$(curl -fsS "$api/addons/$1" | json 'd["last_sync"] or 0')
-    [ "${2:-}" = again ] && curl -fsS -X POST "$api/addons/$1/sync" >/dev/null
+    # last_sync is in whole seconds: a sync started in the second of the one before it (the
+    # install's, which takes 0.2 s against the fake) would look like no new sync, and the loop
+    # waited its full 10 minutes. Start it in a later second.
+    [ "${2:-}" = again ] && sleep 1.1 && curl -fsS -X POST "$api/addons/$1/sync" >/dev/null
     for _ in $(seq 200); do
         addon=$(curl -fsS "$api/addons/$1" 2>/dev/null || true)
         state=$(printf '%s' "$addon" | json 'd["state"]' 2>/dev/null || true)

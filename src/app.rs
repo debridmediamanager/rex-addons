@@ -1972,7 +1972,10 @@ fn extension(format_name: &str) -> Option<&'static str> {
 /// `.mp4` for a video, never a track.
 fn attach(item: &mut Map<String, Json>, probe: Json) {
     let format = probe["format"]["format_name"].as_str().unwrap_or_default();
-    if let Some(ext) = extension(format) {
+    // A track keeps the extension its addon gave it: the probe's, for Opus (`ogg`), Matroska audio
+    // or WMA (`asf`), is a video's to rex (`.ogv`, `.mkv`, `.asf`).
+    let track = item.get("kind").and_then(Json::as_str) == Some("track");
+    if let Some(ext) = extension(format).filter(|_| !track) {
         let path = path_of(item);
         let (folder, file) = path.rsplit_once('/').map_or(("", path.as_str()), |(d, f)| (d, f));
         let (stem, own) = file.rsplit_once('.').unwrap_or((file, ""));
@@ -2203,6 +2206,24 @@ mod tests {
         attach(&mut item, json!({"format": {"format_name": "matroska,webm"}, "streams": [{}]}));
         assert_eq!(item["path"], "films/clip.webm");
         assert_eq!(encode_path("films/Some Film (1950).mkv"), "films/Some%20Film%20%281950%29.mkv");
+    }
+
+    /// A track keeps its own extension: rex takes `.ogv`, `.mkv` and `.asf` for videos, so an
+    /// Opus or Ogg FLAC track (ffprobe's `ogg`), a Matroska audio file (`matroska,webm`) and a WMA
+    /// (`asf`) renamed so were refused as "not an audio file" (Navidrome, 2026-12-06). The format
+    /// names are ffprobe 8's for such files.
+    #[test]
+    fn a_track_keeps_its_extension() {
+        for (file, format) in [("a.opus", "ogg"), ("a.oga", "ogg"), ("a.mka", "matroska,webm"), ("a.wma", "asf")] {
+            let path = format!("music/album/{file}");
+            let mut item = json!({"id": "t", "path": path, "kind": "track"}).as_object().unwrap().clone();
+            attach(&mut item, json!({"format": {"format_name": format}, "streams": [{}]}));
+            assert_eq!(item["path"], path);
+        }
+        // A video still takes the probe's extension.
+        let mut item = json!({"id": "v", "path": "films/a.mp4", "kind": "movie"}).as_object().unwrap().clone();
+        attach(&mut item, json!({"format": {"format_name": "asf"}, "streams": [{}]}));
+        assert_eq!(item["path"], "films/a.asf");
     }
 }
 

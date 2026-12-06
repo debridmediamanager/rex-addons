@@ -888,3 +888,26 @@ fn a_show_is_read_again_for_its_new_episodes() {
     // New, not asked for again: nothing to bring back.
     assert_eq!(answer["restore"], json!([]));
 }
+
+/// Unnumbered episodes keep the numbers they were first given: on 1.3.0 they were numbered in the
+/// order picked at each sync, so moving a pick, taking one out or one failing renumbered the rest.
+#[test]
+fn unnumbered_episodes_keep_their_numbers() {
+    let rig = rig!("numbers");
+    let prime = "Late Night: https://archive.org/details/Prime-Time-Wrestling-Sept-1989";
+    let kolchak = "Late Night: https://archive.org/details/KolchakTheNightStalker";
+    let spots = |picks: Json| -> Vec<(String, i64)> {
+        let mut spots: Vec<_> = rig.items(json!({"count": 0, "picks": picks})).iter().map(|item| (item["id"].as_str().unwrap().to_string(), item["episode"].as_i64().unwrap())).collect();
+        spots.sort();
+        spots
+    };
+    let first = spots(json!([prime, kolchak]));
+    assert_eq!(first.len(), 7);
+    assert_eq!(
+        first.iter().map(|(_, number)| *number).collect::<Vec<_>>(),
+        // Kolchak's three, then Prime Time's four, by id.
+        [5, 6, 7, 1, 2, 3, 4]
+    );
+    assert_eq!(spots(json!([kolchak, prime])), first);
+    assert_eq!(spots(json!([kolchak])), first[..3]);
+}

@@ -495,10 +495,13 @@ function text(html) {
 
 // Episodes from every pick, each on its show (the name the person gave, else its own), numbered:
 // a show's unnumbered files after its numbered ones in Specials (season 0), or as season 1 when
-// none is numbered, in the order picked. Files of one folder of one item on one number that each
+// none is numbered, in the order first picked: `numbers` keeps each one's number by show, so a
+// pick moved, taken out or failing renumbers none of the others (it was the order picked each
+// sync). Files of one folder of one item on one number that each
 // say which part they are (Part 1, (2), Part Three) are parts of that episode; other files on one
 // number, such as an alternative ending or the same episode in another folder, are versions of it.
-function placed(episodes) {
+function placed(episodes, numbers = {}) {
+  const kept = {};
   const shows = new Map();
   for (const episode of episodes) {
     const key = showKey(episode.show);
@@ -509,12 +512,18 @@ function placed(episodes) {
   }
   for (const show of shows.values()) {
     const numbered = show.episodes.some((episode) => episode.numbered);
-    let next = 1;
+    const key = showKey(show.title);
+    const had = numbers[key] ?? {};
+    const mine = {};
+    let last = Object.values(had).reduce((top, number) => Math.max(top, number), 0);
     for (const episode of show.episodes) {
       episode.show = show.title;
       episode.show_display = { title: show.title, summary: show.summary, poster: show.poster };
-      if (!episode.numbered) Object.assign(episode, { season: numbered ? 0 : 1, episode: next++ });
+      if (episode.numbered) continue;
+      mine[episode.key] = had[episode.key] ?? ++last;
+      Object.assign(episode, { season: numbered ? 0 : 1, episode: mine[episode.key] });
     }
+    if (Object.keys(mine).length) kept[key] = mine;
     const at = new Map();
     const spot = (episode) => `${episode.identifier}\n${episode.file.replace(/[^/]*$/, "")}\n${episode.season}\n${episode.episode}`;
     for (const episode of show.episodes.filter((e) => e.part)) at.set(spot(episode), [...(at.get(spot(episode)) ?? []), episode]);
@@ -526,7 +535,7 @@ function placed(episodes) {
       if (!(episode.part && at.get(spot(episode)).length > 1)) delete episode.part;
     }
   }
-  return episodes;
+  return { episodes, numbers: kept };
 }
 
 /** @type {Addon} */
@@ -659,7 +668,10 @@ export default {
       keysOf.set(typed, [pick.key]);
       await add(pick.key, pick.identifier, pick.file, pick);
     }
-    for (const episode of placed(episodes)) {
+    const shows = placed(episodes, storage.get("numbers") ?? {});
+    if (Object.keys(shows.numbers).length) storage.set("numbers", shows.numbers);
+    else storage.delete("numbers");
+    for (const episode of shows.episodes) {
       await addEpisode(episode);
     }
 

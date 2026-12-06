@@ -198,6 +198,11 @@ pub struct Addon {
     pub syncing: bool,
     /// The next sync may remove more than half of the addon's items.
     pub force: bool,
+    /// The titles a full sync wanted gone when rex refused it as removing more than half, and
+    /// when. A full sync a refresh or more later that still wants every one of them gone is
+    /// forced: a "latest N" list whose new titles are fewer than the old ones it replaces is
+    /// otherwise refused for good (Live Music Archive, 2026-12-06). Saved.
+    pub refused: Option<(BTreeSet<String>, u64)>,
     /// Asked for while one was running (new settings): run again when it ends, for this reason.
     pub again: Option<&'static str>,
     /// When the addon asked to be synced again (`sync_again_in`), before its refresh is due.
@@ -701,6 +706,7 @@ impl App {
                 addon.items = items;
                 addon.held = held;
                 addon.error = None;
+                addon.refused = None;
                 addon.sooner = run.again_in.map(|seconds| now() + seconds);
                 if let Some(seconds) = run.again_in {
                     log(id, &format!("the addon asked to be synced again in {seconds} s"));
@@ -721,6 +727,16 @@ impl App {
                     log(id, &format!("the addon asked to be tried again in {} s", retry.as_secs()));
                 }
                 addon.retry = retry;
+                if let (Some("would_remove"), Some(gone)) = (addon.error_kind.as_deref(), run.gone.take()) {
+                    // The same refusal again keeps when it began; anything else starts over.
+                    let at = match &addon.refused {
+                        Some((before, at)) if gone.is_superset(before) => *at,
+                        _ => now(),
+                    };
+                    addon.refused = Some((gone, at));
+                    // Retried at its refresh, not every RETRY: the list is what it is until then.
+                    addon.retry = addon.retry.max(Duration::from_secs(addon.manifest.refresh_minutes * 60));
+                }
                 // The log keeps the stack; the app shows the reason.
                 addon.error = Some(first_line(&masked(id, &shown)));
             }
@@ -827,6 +843,22 @@ impl App {
             }
             fresh.extend(index_of(&items));
             held.extend(items.iter().filter(|i| !probed(i)).map(id_of));
+            let mut force = force;
+            if last {
+                let sent: BTreeSet<&String> = fresh.values().collect();
+                let mut addons = self.addons.lock().unwrap();
+                let addon = addons.get_mut(id).ok_or("removed")?;
+                let gone: BTreeSet<String> =
+                    addon.paths.iter().filter(|(path, item)| path == item && !sent.contains(item)).map(|(_, item)| item.clone()).collect();
+                if !force && repeated_refusal(addon.refused.as_ref(), &gone, sent.len(), addon.manifest.refresh_minutes * 60, now()) {
+                    log(id, &format!(
+                        "removes {} titles rex refused to remove a refresh or more ago: the addon still lists the rest without them",
+                        gone.len()
+                    ));
+                    force = true;
+                }
+                run.gone = Some(gone);
+            }
             self.snapshot(id, &session, &mut part, &items, last, force)
         });
         // Once items() answered, the addon may count what it returned as sent: if it isn't, the next sync is full.
@@ -1755,6 +1787,8 @@ fn probed(item: &Map<String, Json>) -> bool {
 #[derive(Default)]
 struct Run {
     full: bool,
+    /// What a full sync's final snapshot left out of what rex has from the addon.
+    gone: Option<BTreeSet<String>>,
     answered: bool,
     pages: usize,
     /// The soonest `sync_again_in` a page asked for, in seconds.
@@ -1996,6 +2030,9 @@ fn load(path: &Path) -> Result<Addon, String> {
         probe_failures: object("probe_failures.json"),
         syncing: false,
         force: false,
+        refused: state["refused"]["gone"].as_array().map(|gone| {
+            (gone.iter().filter_map(|g| g.as_str().map(str::to_string)).collect(), state["refused"]["at"].as_u64().unwrap_or(0))
+        }),
         again: None,
         sooner: None,
         attempted: None,
@@ -2022,6 +2059,15 @@ fn forget_answers(app: &App, addon: &mut Addon) {
     addon.answers = ANSWERS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Whether a full sync that leaves out `gone` repeats a refusal (`refused`): every title refused
+/// then is still left out, the addon still lists something, and a refresh has passed since.
+fn repeated_refusal(refused: Option<&(BTreeSet<String>, u64)>, gone: &BTreeSet<String>, listed: usize, interval: u64, now: u64) -> bool {
+    match refused {
+        Some((before, at)) => listed > 0 && !before.is_empty() && gone.is_superset(before) && now >= at.saturating_add(interval),
+        None => false,
+    }
+}
+
 fn save_state(app: &App, addon: &Addon) {
     let state = json!({
         "enabled": addon.enabled, "last_sync": addon.last_sync, "items": addon.items, "held": addon.held,
@@ -2030,6 +2076,7 @@ fn save_state(app: &App, addon: &Addon) {
         "warnings": {"count": addon.warned, "first": addon.warnings},
         "full_due": addon.full_due, "unfinished": addon.unfinished, "since": addon.since, "last_full": addon.last_full,
         "provides": addon.provides,
+        "refused": addon.refused.as_ref().map(|(gone, at)| json!({"gone": gone, "at": at})),
     });
     let _ = write_atomic(&dir(app, &addon.manifest.id).join("state.json"), state.to_string().as_bytes());
 }
@@ -2592,6 +2639,55 @@ mod sync_tests {
 
         assert!(app.start_sync("need", true, "manual"));
         assert_eq!(wait_idle(&app, "need")["error_kind"], Json::Null);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A "latest N" list whose new titles are fewer than the old ones it replaces: Live Music
+    /// Archive's latest show of a band, 24 tracks, replaced by one of 15 (2026-12-06), which rex
+    /// refused as removing more than half, every sync, until a person forced one. The same list
+    /// again a refresh later is forced; before that, and for another list, it is not.
+    #[test]
+    fn a_refusal_repeated_a_refresh_later_is_forced() {
+        let (url, rex) = fake_rex();
+        let data = std::env::temp_dir().join(format!("rex-addons-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let app = App::new(data.clone(), url, "127.0.0.1:9".parse().unwrap(), None, None);
+        let source = "export default { items(ctx) { return ctx.config.show.split(',').map((t) => ({id: t, path: `music/${t}.mp3`})); }, open() {} };";
+        let manifest = json!({"id": "latest", "name": "Latest", "version": "1.0.0", "config": [{"key": "show", "label": "Show", "type": "text"}]});
+        app.install(&manifest, source, None).unwrap();
+        let set = |tracks: &str| { app.addons.lock().unwrap().get_mut("latest").unwrap().config.insert("show".into(), json!(tracks)); };
+        let sync = || { assert!(app.start_sync("latest", false, "schedule")); wait_idle(&app, "latest") };
+        let in_rex = || rex.lock().unwrap().items.keys().cloned().collect::<Vec<_>>();
+
+        set("a1,a2,a3,a4");
+        assert_eq!(sync()["error"], Json::Null);
+        set("b1");
+        assert_eq!(sync()["error_kind"], "would_remove");
+        let wait = app.addons.lock().unwrap()["latest"].retry;
+        assert!(wait >= Duration::from_secs(360 * 60), "a refusal waits a refresh, not {wait:?}");
+        // Again before a refresh has passed: still refused.
+        assert_eq!(sync()["error_kind"], "would_remove");
+        assert_eq!(in_rex(), ["a1", "a2", "a3", "a4", "b1"]);
+        // The state on disk keeps when the refusal began.
+        let saved = read_json(&dir(&app, "latest").join("state.json")).unwrap();
+        assert_eq!(saved["refused"]["gone"], json!(["a1", "a2", "a3", "a4"]));
+
+        // A refresh later, the same list: forced, and the old titles go.
+        app.addons.lock().unwrap().get_mut("latest").unwrap().refused.as_mut().unwrap().1 -= 360 * 60;
+        let status = sync();
+        assert_eq!((status["error"].as_str(), &status["error_kind"]), (None, &Json::Null));
+        assert_eq!(in_rex(), ["b1"]);
+        assert!(app.addons.lock().unwrap()["latest"].refused.is_none());
+
+        // A refusal that a later list doesn't repeat (it keeps one of them) starts over.
+        set("c1,c2,c3,c4,c5");
+        assert_eq!(sync()["error"], Json::Null);
+        set("d1");
+        assert_eq!(sync()["error_kind"], "would_remove");
+        app.addons.lock().unwrap().get_mut("latest").unwrap().refused.as_mut().unwrap().1 -= 360 * 60;
+        set("c1,d1");
+        assert_eq!(sync()["error_kind"], "would_remove");
+        assert!(in_rex().contains(&"c2".to_string()));
         let _ = std::fs::remove_dir_all(&data);
     }
 

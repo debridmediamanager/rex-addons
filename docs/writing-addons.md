@@ -92,7 +92,11 @@ Returns everything the addon has, as a list, every time; a large library can ret
 or only what changed ([a large library](#a-large-library)). rex takes what's gone out of the
 library, so **throw an error rather than return half a list** when a website doesn't answer: the
 sync then fails, shows the error in the app, and rex keeps what it had. As a second guard, rex
-refuses a sync that would take away more than half of the titles. An empty list changes nothing
+refuses a sync that would take away more than half of the titles. The next try waits one
+`refresh_minutes`; if that full sync still leaves out every title refused, and lists something,
+rex-addons takes it as meant and forces it (the titles go to rex's trash, where restoring brings
+them back). So a "latest N" list whose new titles are fewer than the old ones it replaces lands a
+refresh late, and a website's one bad answer still changes nothing. An empty list changes nothing
 in rex.
 
 A sync that failed is tried again 5 minutes later, and every 5 minutes after that. So when a

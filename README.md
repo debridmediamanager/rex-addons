@@ -135,8 +135,9 @@ been told the format of, so every title is checked once with ffprobe.
   deleted titles in the app.
 - If a sync would take away more than half of an addon's titles, rex keeps them all and the addon
   shows an error. That guards against a website having a bad day. If you meant it, sync with force.
-  Changing an addon's settings does that for you. If the addon still leaves the same titles out at
-  its next refresh, rex-addons takes it as meant and removes them then.
+  Changing an addon's settings does that for you. If the addon still leaves exactly the same titles
+  out a refresh later, rex-addons takes it as meant and moves them to rex's trash then (never for an
+  addon of live channels, whose removals rex deletes).
 
 The tests read rex-community-addons' addons from the `community` submodule: clone with
 `--recurse-submodules`, or run `git submodule update --init`, before `cargo test`.

@@ -631,6 +631,11 @@ impl App {
         if let Some(addon) = addons.get_mut(id) {
             addon.deleted.insert(item.to_string());
             addon.paths.retain(|_, value| value != item);
+            // A refused title the person deleted is gone either way: it no longer makes the next
+            // refusal another one.
+            if let Some((gone, _)) = addon.refused.as_mut() {
+                gone.remove(item);
+            }
             addon.held_ids.remove(item);
             save_state(self, addon);
             write_index(self, addon);
@@ -730,12 +735,13 @@ impl App {
                 if let (Some("would_remove"), Some(gone)) = (addon.error_kind.as_deref(), run.gone.take()) {
                     // The same refusal again keeps when it began; anything else starts over.
                     let at = match &addon.refused {
-                        Some((before, at)) if gone.is_superset(before) => *at,
+                        Some((before, at)) if gone == *before => *at,
                         _ => now(),
                     };
                     addon.refused = Some((gone, at));
-                    // Retried at its refresh, not every RETRY: the list is what it is until then.
-                    addon.retry = addon.retry.max(Duration::from_secs(addon.manifest.refresh_minutes * 60));
+                    if retry == RETRY {
+                        addon.retry = refusal_retry(at, now(), addon.manifest.refresh_minutes * 60);
+                    }
                 }
                 // The log keeps the stack; the app shows the reason.
                 addon.error = Some(first_line(&masked(id, &shown)));
@@ -850,7 +856,10 @@ impl App {
                 let addon = addons.get_mut(id).ok_or("removed")?;
                 let gone: BTreeSet<String> =
                     addon.paths.iter().filter(|(path, item)| path == item && !sent.contains(item)).map(|(_, item)| item.clone()).collect();
-                if !force && repeated_refusal(addon.refused.as_ref(), &gone, sent.len(), addon.manifest.refresh_minutes * 60, now()) {
+                // Never for an addon whose removals rex deletes (`trash: false`): nothing would bring
+                // them back, so an outage of its streams across two refreshes would cost its titles.
+                let trashed = addon.manifest.raw.get("trash") != Some(&json!(false));
+                if !force && trashed && repeated_refusal(addon.refused.as_ref(), &gone, sent.len(), addon.manifest.refresh_minutes * 60, now()) {
                     log(id, &format!(
                         "removes {} titles rex refused to remove a refresh or more ago: the addon still lists the rest without them",
                         gone.len()
@@ -1977,7 +1986,9 @@ fn attach(item: &mut Map<String, Json>, probe: Json) {
     let format = probe["format"]["format_name"].as_str().unwrap_or_default();
     // A track keeps the extension its addon gave it: the probe's, for Opus (`ogg`), Matroska audio
     // or WMA (`asf`), is a video's to rex (`.ogv`, `.mkv`, `.asf`).
-    let track = item.get("kind").and_then(Json::as_str) == Some("track");
+    // An HLS probe is no audio file whatever the extension: it takes `.m3u8`, which rex refuses
+    // for a track, as before.
+    let track = item.get("kind").and_then(Json::as_str) == Some("track") && format != "hls";
     if let Some(ext) = extension(format).filter(|_| !track) {
         let path = path_of(item);
         let (folder, file) = path.rsplit_once('/').map_or(("", path.as_str()), |(d, f)| (d, f));
@@ -2069,9 +2080,18 @@ fn forget_answers(app: &App, addon: &mut Addon) {
 /// then is still left out, the addon still lists something, and a refresh has passed since.
 fn repeated_refusal(refused: Option<&(BTreeSet<String>, u64)>, gone: &BTreeSet<String>, listed: usize, interval: u64, now: u64) -> bool {
     match refused {
-        Some((before, at)) => listed > 0 && !before.is_empty() && gone.is_superset(before) && now >= at.saturating_add(interval),
+        // The same titles, no more: a list that keeps getting shorter is a website getting worse,
+        // not a change the addon means.
+        Some((before, at)) => listed > 0 && !before.is_empty() && gone == before && now >= at.saturating_add(interval),
         None => false,
     }
+}
+
+/// When a sync rex refused as removing more than half is tried again: RETRY at first, then
+/// as long as the refusal has lasted so far (doubling), at most a refresh, so a website's one
+/// short answer is over in minutes and a list that stays short isn't asked for every RETRY.
+fn refusal_retry(began: u64, now: u64, interval: u64) -> Duration {
+    Duration::from_secs(now.saturating_sub(began).clamp(RETRY.as_secs(), interval.max(RETRY.as_secs())))
 }
 
 fn save_state(app: &App, addon: &Addon) {
@@ -2223,6 +2243,10 @@ mod tests {
             attach(&mut item, json!({"format": {"format_name": format}, "streams": [{}]}));
             assert_eq!(item["path"], path);
         }
+        // A track whose probe is an HLS playlist is no audio file: `.m3u8`, which rex refuses.
+        let mut item = json!({"id": "h", "path": "music/album/a.mp3", "kind": "track"}).as_object().unwrap().clone();
+        attach(&mut item, json!({"format": {"format_name": "hls"}, "streams": [{}]}));
+        assert_eq!(item["path"], "music/album/a.m3u8");
         // A video still takes the probe's extension.
         let mut item = json!({"id": "v", "path": "films/a.mp4", "kind": "movie"}).as_object().unwrap().clone();
         attach(&mut item, json!({"format": {"format_name": "asf"}, "streams": [{}]}));
@@ -2688,50 +2712,73 @@ mod sync_tests {
     /// A "latest N" list whose new titles are fewer than the old ones it replaces: Live Music
     /// Archive's latest show of a band, 24 tracks, replaced by one of 15 (2026-12-06), which rex
     /// refused as removing more than half, every sync, until a person forced one. The same list
-    /// again a refresh later is forced; before that, and for another list, it is not.
+    /// again a refresh later is forced; before that, a longer list of removals, and an addon whose
+    /// removals rex deletes are not. A refusal is tried again at RETRY, then less often.
     #[test]
     fn a_refusal_repeated_a_refresh_later_is_forced() {
         let (url, rex) = fake_rex();
         let data = std::env::temp_dir().join(format!("rex-addons-refused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let app = App::new(data.clone(), url, "127.0.0.1:9".parse().unwrap(), None, None);
-        let source = "export default { items(ctx) { return ctx.config.show.split(',').map((t) => ({id: t, path: `music/${t}.mp3`})); }, open() {} };";
+        let source = "export default { items(ctx) { return ctx.config.show.split(',').filter(Boolean).map((t) => ({id: t, path: `music/${t}.mp3`})); }, open() {} };";
         let manifest = json!({"id": "latest", "name": "Latest", "version": "1.0.0", "config": [{"key": "show", "label": "Show", "type": "text"}]});
         app.install(&manifest, source, None).unwrap();
         let set = |tracks: &str| { app.addons.lock().unwrap().get_mut("latest").unwrap().config.insert("show".into(), json!(tracks)); };
         let sync = || { assert!(app.start_sync("latest", false, "schedule")); wait_idle(&app, "latest") };
         let in_rex = || rex.lock().unwrap().items.keys().cloned().collect::<Vec<_>>();
+        let age = |seconds: u64| { app.addons.lock().unwrap().get_mut("latest").unwrap().refused.as_mut().unwrap().1 -= seconds; };
 
         set("a1,a2,a3,a4");
         assert_eq!(sync()["error"], Json::Null);
         set("b1");
         assert_eq!(sync()["error_kind"], "would_remove");
-        let wait = app.addons.lock().unwrap()["latest"].retry;
-        assert!(wait >= Duration::from_secs(360 * 60), "a refusal waits a refresh, not {wait:?}");
-        // Again before a refresh has passed: still refused.
+        // A website's one short answer: tried again at RETRY, as before.
+        assert_eq!(app.addons.lock().unwrap()["latest"].retry, RETRY);
+        // Again before a refresh has passed: still refused, and asked less often as it lasts.
+        age(3600);
         assert_eq!(sync()["error_kind"], "would_remove");
+        assert_eq!(app.addons.lock().unwrap()["latest"].retry, Duration::from_secs(3600));
         assert_eq!(in_rex(), ["a1", "a2", "a3", "a4", "b1"]);
-        // The state on disk keeps when the refusal began.
         let saved = read_json(&dir(&app, "latest").join("state.json")).unwrap();
         assert_eq!(saved["refused"]["gone"], json!(["a1", "a2", "a3", "a4"]));
 
+        // A refused title the person deletes in Plex doesn't make the next refusal another one.
+        app.delete_item("latest", "a4");
         // A refresh later, the same list: forced, and the old titles go.
-        app.addons.lock().unwrap().get_mut("latest").unwrap().refused.as_mut().unwrap().1 -= 360 * 60;
+        age(360 * 60);
         let status = sync();
         assert_eq!((status["error"].as_str(), &status["error_kind"]), (None, &Json::Null));
         assert_eq!(in_rex(), ["b1"]);
         assert!(app.addons.lock().unwrap()["latest"].refused.is_none());
 
-        // A refusal that a later list doesn't repeat (it keeps one of them) starts over.
-        set("c1,c2,c3,c4,c5");
+        // A list that gets shorter still is a website getting worse: not forced.
+        set("c1,c2,c3,c4,c5,c6");
         assert_eq!(sync()["error"], Json::Null);
-        set("d1");
-        assert_eq!(sync()["error_kind"], "would_remove");
-        app.addons.lock().unwrap().get_mut("latest").unwrap().refused.as_mut().unwrap().1 -= 360 * 60;
         set("c1,d1");
         assert_eq!(sync()["error_kind"], "would_remove");
+        age(360 * 60);
+        set("d1");
+        assert_eq!(sync()["error_kind"], "would_remove");
         assert!(in_rex().contains(&"c2".to_string()));
+
+        // An addon whose removals rex deletes (`trash: false`) is never forced. A rex of its own:
+        // the fake keeps one set of items for every source.
+        let (url, _) = fake_rex();
+        let tv_data = std::env::temp_dir().join(format!("rex-addons-refused-tv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tv_data);
+        let app = App::new(tv_data.clone(), url, "127.0.0.1:9".parse().unwrap(), None, None);
+        let manifest = json!({"id": "tv", "name": "TV", "version": "1.0.0", "trash": false, "config": [{"key": "show", "label": "Show", "type": "text"}]});
+        app.install(&manifest, source, None).unwrap();
+        let set_tv = |tracks: &str| { app.addons.lock().unwrap().get_mut("tv").unwrap().config.insert("show".into(), json!(tracks)); };
+        let sync_tv = || { assert!(app.start_sync("tv", false, "schedule")); wait_idle(&app, "tv") };
+        set_tv("t1,t2,t3,t4");
+        assert_eq!(sync_tv()["error"], Json::Null);
+        set_tv("t5");
+        assert_eq!(sync_tv()["error_kind"], "would_remove");
+        app.addons.lock().unwrap().get_mut("tv").unwrap().refused.as_mut().unwrap().1 -= 360 * 60;
+        assert_eq!(sync_tv()["error_kind"], "would_remove");
         let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&tv_data);
     }
 
     /// A rex that keeps what it is sent as rex does: upserts, removals, snapshot sessions and the

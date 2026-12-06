@@ -39,6 +39,7 @@ const READY_BATCH: usize = 20;
 const PROBE_WORKERS: usize = 4;
 /// The longest an item whose probe keeps failing waits before it is probed again.
 const PROBE_BACKOFF_MAX: u64 = 7 * 86400;
+const DEPENDENCY_READY: &str = "dependency_ready";
 /// A repository is fetched again a day after its last fetch that worked...
 const REPO_REFRESH: u64 = 24 * 3600;
 /// ...and, while fetches fail, no more often than this.
@@ -653,7 +654,9 @@ impl App {
             let Some(addon) = addons.get_mut(id).filter(|a| a.manifest.retired().is_none()) else { return false };
             addon.force |= force;
             if addon.syncing {
-                addon.again = Some(reason);
+                if addon.again != Some(DEPENDENCY_READY) {
+                    addon.again = Some(reason);
+                }
                 return false;
             }
             addon.syncing = true;
@@ -692,10 +695,14 @@ impl App {
         let force = match self.addons.lock().unwrap().get_mut(id) {
             Some(addon) => {
                 addon.error_kind = None;
+                if reason == DEPENDENCY_READY {
+                    clear_probe_failures(self, addon);
+                }
                 std::mem::take(&mut addon.force)
             }
             None => return,
         };
+        let reason = if reason == DEPENDENCY_READY { "retry" } else { reason };
         let mut run = Run::default();
         let result = self.run_sync(id, force, reason, &mut run);
         let mut addons = self.addons.lock().unwrap();
@@ -1205,19 +1212,19 @@ impl App {
         Ok(())
     }
 
-    /// `id` can be called again (signed in, or enabled): the addons that require it and whose
-    /// last sync failed sync now, instead of waiting for their retry.
+    /// Retry dependent syncs and held probes now that their dependency can be called again.
     fn wake_dependents(self: &Arc<Self>, id: &str) {
         let waiting: Vec<String> = {
             let addons = self.addons.lock().unwrap();
             addons
                 .values()
-                .filter(|a| a.enabled && a.error.is_some() && a.manifest.requires.iter().any(|r| r == id))
+                .filter(|a| a.enabled && (a.error.is_some() || a.held > 0 || a.syncing)
+                    && a.manifest.requires.iter().any(|r| r == id))
                 .map(|a| a.manifest.id.clone())
                 .collect()
         };
         for dependent in waiting {
-            self.start_sync(&dependent, false, "retry");
+            self.start_sync(&dependent, false, DEPENDENCY_READY);
         }
     }
 
@@ -2129,7 +2136,7 @@ fn probe_waits(failure: Option<&Json>, interval: u64, now: u64) -> bool {
     now < failure["at"].as_u64().unwrap_or(0).saturating_add(wait)
 }
 
-/// New settings or a new version may well probe what failed before.
+    /// A change that may make a held title playable resets its probe backoff.
 fn clear_probe_failures(app: &App, addon: &mut Addon) {
     if !addon.probe_failures.is_empty() {
         addon.probe_failures.clear();
@@ -2619,6 +2626,43 @@ mod sync_tests {
         // One call for the four good reads, one for the four bad ones.
         assert_eq!(read_json(&dir(&app, "slow").join("storage.json")).unwrap()["calls"], json!(2));
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_newly_available_dependency_retries_held_probes() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let rex = format!("http://{}", server.server_addr().to_ip().unwrap());
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let _ = request.respond(tiny_http::Response::from_string("{}"));
+            }
+        });
+        let data = std::env::temp_dir().join(format!("rex-addons-dependency-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let ffprobe = data.join("ffprobe");
+        std::fs::write(&ffprobe, format!(
+            "#!/bin/sh\nif ! test -f '{}'; then touch '{}'; exit 1; fi\necho '{{\"format\": {{}}, \"streams\": [{{\"codec_type\": \"video\"}}]}}'\n",
+            data.join("first").display(), data.join("first").display(),
+        )).unwrap();
+        std::fs::set_permissions(&ffprobe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let app = App::new(data.clone(), rex, "127.0.0.1:9".parse().unwrap(), Some(ffprobe.display().to_string()), None);
+        let provider = json!({"id": "provider", "name": "Provider", "version": "1.0.0"});
+        let caller = json!({"id": "caller", "name": "Caller", "version": "1.0.0", "host": "0.5", "requires": ["provider"]});
+        app.install(&provider, "export default { items() { return []; }, open() {} };", None).unwrap();
+        app.set_enabled("provider", false).unwrap();
+        app.install(&caller, "export default { items() { return [{id: 'clip', path: 'clip.mp4'}]; }, open() {} };", None).unwrap();
+        assert!(app.start_sync("caller", false, "install"));
+        assert_eq!(wait_idle(&app, "caller")["held"], 1);
+        app.set_enabled("provider", true).unwrap();
+        for _ in 0..200 {
+            if app.status("caller").unwrap()["held"] == json!(0) {
+                let _ = std::fs::remove_dir_all(&data);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("the caller's probe stayed held after its dependency became available");
     }
 
     #[test]

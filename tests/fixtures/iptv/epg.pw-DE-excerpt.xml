@@ -1,0 +1,103 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<tv date="20261206080002 +0000" generator-info-name="epg.pw" generator-info-url="https://epg.pw" source-info-name="FREE EPG" source-info-url="https://epg.pw/xmltv/epg_DE.xml">
+    <channel id="10781">
+    <display-name lang="DE">SKY Sport F1</display-name>
+    <icon src="" />
+  </channel>
+  <programme channel="10781" start="20261206000000 +0000" stop="20261206013000 +0000">
+    <title lang="zh">Formel 1: Großer Preis von Abu Dhabi</title>
+    <desc>Das große Finale: In Abu Dhabi endet die F1-Saison. Welcher Fahrer holt sich zum Abschluss den ersten Platz auf dem Podium? (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206013000 +0000" stop="20261206023000 +0000">
+    <title lang="zh">Formel 1</title>
+    <desc>Die Menschen der Formel 1. Fahrer, Teamchefs und Experten. Exklusiv und ausführlich im Gespräch mit Peter Hardenacke. (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206023000 +0000" stop="20261206040000 +0000">
+    <title lang="zh">Formel 1: Großer Preis von Abu Dhabi</title>
+    <desc>Das große Finale: In Abu Dhabi endet die F1-Saison. Welcher Fahrer holt sich zum Abschluss den ersten Platz auf dem Podium? (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206040000 +0000" stop="20261206050000 +0000">
+    <title lang="zh">Formel 2: FIA-Meisterschaft</title>
+    <desc>Motorsport pur: Sky zeigt sämtliche Sessions der Formel 2, der Formel 3 sowie die Rennen des Porsche Mobil 1 Supercup live. Diesmal stehen die F2-Rennen in Abu Dhabi auf dem Plan. (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206050000 +0000" stop="20261206063000 +0000">
+    <title lang="zh">Formel 1: Großer Preis von Abu Dhabi</title>
+    <desc>Das große Finale: In Abu Dhabi endet die F1-Saison. Welcher Fahrer holt sich zum Abschluss den ersten Platz auf dem Podium? (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206063000 +0000" stop="20261206073000 +0000">
+    <title lang="zh">Formel 2: FIA-Meisterschaft</title>
+    <desc>Motorsport pur: Sky zeigt sämtliche Sessions der Formel 2, der Formel 3 sowie die Rennen des Porsche Mobil 1 Supercup live. Diesmal stehen die F2-Rennen in Abu Dhabi auf dem Plan. (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206073000 +0000" stop="20261206074500 +0000">
+    <title lang="zh">Formel 1: Großer Preis von Abu Dhabi</title>
+    <desc>Die besten Szenen des Qualifyings in kompakter Form. (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206074500 +0000" stop="20261206094500 +0000">
+    <title lang="zh">Formel 1: Großer Preis von Katar</title>
+    <desc>Kampf um die Vize-WM: Max Verstappen holte in Las Vegas den Sieg und geriet mit George Russell aneinander. Wer gewinnt in Katar? (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206094500 +0000" stop="20261206100000 +0000">
+    <title lang="zh">Formel 1: Großer Preis von Abu Dhabi</title>
+    <desc>Die besten Szenen des Qualifyings in kompakter Form. (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206100000 +0000" stop="20261206110000 +0000">
+    <title lang="zh">Formel 2: FIA-Meisterschaft</title>
+    <desc>Motorsport pur: Sky zeigt sämtliche Sessions der Formel 2, der Formel 3 sowie die Rennen des Porsche Mobil 1 Supercup live. Diesmal stehen die F2-Rennen in Abu Dhabi auf dem Plan. (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206110000 +0000" stop="20261206123000 +0000">
+    <title lang="zh">Formel 1: Großer Preis von Abu Dhabi</title>
+    <desc>Das große Finale: In Abu Dhabi endet die F1-Saison. Welcher Fahrer holt sich zum Abschluss den ersten Platz auf dem Podium? (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+  <programme channel="10781" start="20261206123000 +0000" stop="20261206130000 +0000">
+    <title lang="zh">Formel 1</title>
+    <desc>GP Confidential ist der perfekte Begleiter durch die F1 Saison. Von technischen Analysen der Boliden über die wichtigsten Updates der Teams bis hin zu Rückblicken auf die Historie der Königsklasse. (Senderinfo).</desc>
+    <date>20261206</date>
+    <audio>
+      <stereo>stereo</stereo>
+    </audio>
+  </programme>
+</tv>

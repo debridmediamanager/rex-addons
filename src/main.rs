@@ -10,6 +10,8 @@ mod check;
 mod git;
 #[cfg(test)]
 mod internet_archive_tests;
+#[cfg(test)]
+mod iptv_guide_tests;
 mod net;
 #[cfg(test)]
 mod peertube_podcasts_tests;

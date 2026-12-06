@@ -463,9 +463,14 @@ fn dated_broadcasts_are_a_season_per_year() {
     assert_eq!(placement(wcw), ("WCW Pro Wrestling".into(), 1996, 106));
     assert_eq!((&wcw["display"]["title"], &wcw["display"]["date"]), (&json!("January 6, 1996"), &json!("1996-01-06")));
     assert_eq!(placement(by_id(&items, "ia-wcw.-pro.-wrestling.-complete_202406/WCW.Pro.Wrestling.12.29.96.mp4")), ("WCW Pro Wrestling".into(), 1996, 1229));
-    // An M4V original plays the MP4 archive.org made of it.
-    let nwa = by_id(&items, "ia-nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.mp4");
+    // An M4V original plays the MP4 archive.org made of it, and is named after the M4V.
+    let nwa = by_id(&items, "ia-nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.m4v");
     assert_eq!(placement(nwa), ("NWA Worldwide".into(), 1990, 127));
+    assert_eq!(nwa["path"], "internet-archive/nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.mp4");
+    assert_eq!(
+        rig.open("ia-nwa.-wcw-.worldwide_complete/1990.01.27.NWA,Worldwide.m4v").unwrap()["url"],
+        format!("{}/download/nwa.-wcw-.worldwide_complete/1990.01.27.NWA%2CWorldwide.mp4", rig.base)
+    );
     // A broadcast in two files is one episode in two parts.
     let halves: Vec<_> = ["1990.07.28.NWA.Worldwide(1).mp4", "1990.07.28.NWA.Worldwide(2).mp4"]
         .iter()
@@ -533,7 +538,7 @@ fn an_episode_plays_the_mp4_archive_org_made_of_it() {
     let rig = rig!("avi");
     let items = rig.items(json!({"count": 0, "picks": ["hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405"]}));
     assert_eq!(items.len(), 8);
-    let third = by_id(&items, "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E03.mp4");
+    let third = by_id(&items, "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E03.avi");
     // The item title's spelling of the show its files name.
     assert_eq!(placement(third), ("Hulk Hogan's Celebrity Championship Wrestling".into(), 1, 3));
     assert_eq!(third["display"]["title"], "Episode 3");
@@ -585,7 +590,7 @@ fn a_download_link_picks_one_episode() {
         ids(&items),
         [
             "ia-Dragnet1951/Dragnet/Season 2/Dragnet (1951) - S02E07 - The Big .22 Rifle for Christmas.mp4",
-            "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4",
+            "ia-hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405/Hulk Hogans Celebrity Championship Wrestling S01E02.avi",
         ]
     );
     assert_eq!(placement(&items[0]), ("Dragnet (1951)".into(), 2, 7));
@@ -679,10 +684,10 @@ fn a_season_in_a_file_name_is_not_its_show() {
 fn year_folders_say_dates_are_year_first() {
     let rig = rig!("year-first");
     let items = rig.items(json!({"count": 0, "picks": ["TeleElxTeleNit"]}));
-    let first = by_id(&items, "ia-TeleElxTeleNit/2009/Mes10/09.10.30.TelenitViernes.mp4");
+    let first = by_id(&items, "ia-TeleElxTeleNit/2009/Mes10/09.10.30.TelenitViernes.flv");
     assert_eq!((first["season"].as_i64(), first["episode"].as_i64()), (Some(2009), Some(1030)));
     assert_eq!((&first["display"]["title"], &first["display"]["date"]), (&json!("October 30, 2009"), &json!("2009-10-30")));
-    let next = by_id(&items, "ia-TeleElxTeleNit/2009/Mes11/09.11.02.TelenitLunes.mp4");
+    let next = by_id(&items, "ia-TeleElxTeleNit/2009/Mes11/09.11.02.TelenitLunes.flv");
     assert_eq!(next["display"]["date"], "2009-11-02");
     // Without a folder to say so, day first as before.
     assert_eq!(rig.inside("return numbering('AEW Saturday Night Dynamite 23-10-21', dateOrder(['AEW Saturday Night Dynamite 23-10-21']));")["date"], "2021-10-23");
@@ -698,9 +703,9 @@ fn parts_written_as_words_are_in_order() {
         let item = by_id(&items, &format!("ia-doctor-who_202210/{file}"));
         (placement(item), item["part"].as_i64())
     };
-    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Three.mp4"), (("Doctor Who".into(), 21, 12), Some(1)));
-    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Four.mp4"), (("Doctor Who".into(), 21, 12), Some(2)));
-    assert_eq!(part("S21E11 - Resurrection of the Daleks, Part One.mp4"), (("Doctor Who".into(), 21, 11), Some(1)));
+    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Three.mkv"), (("Doctor Who".into(), 21, 12), Some(1)));
+    assert_eq!(part("S21E12 - Resurrection of the Daleks, Part Four.mkv"), (("Doctor Who".into(), 21, 12), Some(2)));
+    assert_eq!(part("S21E11 - Resurrection of the Daleks, Part One.mkv"), (("Doctor Who".into(), 21, 11), Some(1)));
 }
 
 /// A folder per show, each file led by its index in the folder (`01. Total Drama Island - Episode
@@ -748,4 +753,34 @@ fn a_show_name_with_a_colon_is_one_name() {
     assert_eq!(items.len(), 3, "{items:#?}");
     assert!(items.iter().all(|item| item["name"] == "Kolchak: The Night Stalker"), "{items:#?}");
     assert_eq!(answer["warnings"], json!([]));
+}
+
+/// An episode's id names the file its uploader gave (an AVI), not the MP4 archive.org made of it,
+/// which may come later and changed the id on 1.3.0, losing its watch history. It plays the MP4.
+/// A person who synced it on 1.3.0 keeps the MP4's id it got then.
+#[test]
+fn an_episode_is_named_after_its_original_file() {
+    let rig = rig!("original");
+    const HULK: &str = "hulk-hogans-celebrity-championship-wrestling-s-01-e-04_202405";
+    let items = rig.items(json!({"count": 0, "picks": [HULK]}));
+    let second = by_id(&items, &format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.avi"));
+    assert_eq!(second["path"], format!("internet-archive/{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4"));
+    let mp4 = format!("{}/download/{HULK}/Hulk%20Hogans%20Celebrity%20Championship%20Wrestling%20S01E02.mp4", rig.base);
+    assert_eq!(rig.open(&format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.avi")).unwrap()["url"], mp4);
+    // An episode whose original is an MP4 is named as before.
+    let dragnet = rig.items(json!({"count": 0, "picks": ["Dragnet1951"]}));
+    by_id(&dragnet, "ia-Dragnet1951/Dragnet/Season 1/Dragnet (1951) - S01E01 - The Human Bomb.mp4");
+
+    // Kept by 1.3.0, named after the MP4: the MP4's id stays.
+    let upgraded = rig!("original-upgrade");
+    upgraded.inside(&format!(
+        "storage.set('m:{HULK}', {{rules: 3, key: '{HULK}', identifier: '{HULK}', file: 'Hulk Hogans Celebrity Championship Wrestling S01E01.mp4', title: \"Hulk Hogan's Celebrity Championship Wrestling\", series: true, \
+         episodes: [{{key: '{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4', file: 'Hulk Hogans Celebrity Championship Wrestling S01E02.mp4', numbered: true, season: 1, episode: 2, show: \"Hulk Hogan's Celebrity Championship Wrestling\", title: 'Episode 2'}}]}}); \
+         storage.set('brought', ['{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4']); storage.set('listed', ['{HULK}', '{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4']); return null;"
+    ));
+    let items = upgraded.items(json!({"count": 0, "picks": [HULK]}));
+    let kept = by_id(&items, &format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4"));
+    assert_eq!(kept["path"], format!("internet-archive/{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4"));
+    by_id(&items, &format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E03.avi"));
+    assert_eq!(upgraded.open(&format!("ia-{HULK}/Hulk Hogans Celebrity Championship Wrestling S01E02.mp4")).unwrap()["url"], mp4.replace(&rig.base, &upgraded.base));
 }

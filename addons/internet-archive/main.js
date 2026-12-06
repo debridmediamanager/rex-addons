@@ -282,7 +282,10 @@ function episodesOf(metadata, identifier, title) {
     const own = text(first(byName.get(root)?.title));
     const thumbs = stills(root);
     return {
-      key: single ? identifier : `${identifier}/${file}`,
+      // Named after the file the uploader gave, which stays: not the MP4 archive.org makes of it,
+      // maybe later, so an episode keeps its id, and its watch history, when one is made.
+      key: single ? identifier : `${identifier}/${root}`,
+      root,
       file,
       numbered: found.numbered,
       season: found.season,
@@ -414,6 +417,16 @@ async function pickOf({ identifier, file: named }) {
   const title = text(first(about.title)) || canonical;
   const description = text(about.description);
   let { episodes, series } = episodesOf(metadata, canonical, title);
+  // An episode keeps the id it had: one an older version named after archive.org's MP4 of it, or
+  // the item's own while it was its only video.
+  const had = new Map();
+  for (const episode of known?.episodes ?? []) {
+    had.set(`r:${rootOf(episode, canonical)}`, episode.key);
+    had.set(`f:${episode.file}`, episode.key);
+  }
+  for (const episode of episodes) episode.key = had.get(`r:${episode.root}`) ?? had.get(`f:${episode.file}`) ?? episode.key;
+  // The original's name is in the id; kept apart only where it is not.
+  for (const episode of episodes) if (episode.key === `${canonical}/${episode.root}`) delete episode.root;
   // A link to one video of a show is that episode.
   if (own && playable(own)) {
     const linked = episodes.length === 1 ? episodes[0] : episodes.find((episode) => episode.file === own.name) ?? rootEpisode(metadata, episodes, own);
@@ -437,6 +450,9 @@ async function pickOf({ identifier, file: named }) {
   if (pick.key !== asked) storage.set(`m:${pick.key}`, pick);
   return pick;
 }
+
+// The original file an episode is of.
+const rootOf = (episode, identifier) => episode.root ?? (episode.key.startsWith(`${identifier}/`) ? episode.key.slice(identifier.length + 1) : episode.file);
 
 // The episode a download link to a derivative (an MP4 archive.org made of an AVI) belongs to.
 function rootEpisode(metadata, episodes, own) {
@@ -572,7 +588,10 @@ export default {
       seen.add(episode.key);
       const { identifier, file } = episode;
       const extension = file.split(".").pop().toLowerCase();
-      const name = episode.key === identifier ? identifier : file.replace(/\.[^.]+$/, "");
+      const name = (episode.key === identifier ? identifier : rootOf(episode, identifier)).replace(/\.[^.]+$/, "");
+      // The id names the original file; open() plays the one archive.org made of it.
+      if (episode.key !== identifier && `${identifier}/${file}` !== episode.key) storage.set(`e:${episode.key}`, file);
+      else if (storage.get(`e:${episode.key}`)) storage.delete(`e:${episode.key}`);
       const item = {
         id: `ia-${episode.key}`,
         path: `internet-archive/${identifier}/${name}.${extension}`,
@@ -671,7 +690,7 @@ export default {
     }
     // Forget films neither the list nor the picks hold, so storage does not grow forever.
     for (const old of storage.get("listed") ?? []) {
-      if (!kept.has(old)) ["f", "p", "m"].forEach((kind) => storage.delete(`${kind}:${old}`));
+      if (!kept.has(old)) ["f", "p", "m", "e"].forEach((kind) => storage.delete(`${kind}:${old}`));
     }
     storage.set("listed", [...kept]);
     if (picks.length) console.log(`${playing} of ${picks.length} films picked can be played`);
@@ -695,9 +714,10 @@ export default {
 
   async open(id) {
     const key = id.replace(/^ia-/, "");
-    // A file the person picked by its link, or an episode of an item of several: named in the id.
+    // A file the person picked by its link, or an episode of an item of several: named in the id,
+    // which names the original file; it plays the MP4 archive.org made of it, if there is one.
     const at = key.indexOf("/");
-    if (at > 0) return { url: link(key.slice(0, at), key.slice(at + 1)) };
+    if (at > 0) return { url: link(key.slice(0, at), storage.get(`e:${key}`) ?? key.slice(at + 1)) };
     const pick = storage.get(`m:${key}`);
     if (pick?.file) return { url: link(pick.identifier, pick.file) };
     const chosen = await fileOf(key);

@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rex-addons</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1b; --muted: #66665f; --line: #deded8;
+    --accent: #2b5fd9; --accent-text: #ffffff; --bad: #b3261e; --good: #2e7d32; --warn-bg: #fff4e0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #1f1f1d; --text: #ececea; --muted: #a3a39c; --line: #34342f;
+      --accent: #7aa2ff; --accent-text: #0d1a3a; --bad: #ff8a80; --good: #81c784; --warn-bg: #3a2f17;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 0; }
+  .muted { color: var(--muted); }
+  .bad { color: var(--bad); }
+  .good { color: var(--good); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .spread { justify-content: space-between; }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 6px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.link { border: none; background: none; color: var(--accent); padding: 0 4px; }
+  label.field { display: block; margin-top: 16px; font-weight: 600; }
+  .help { font-weight: 400; color: var(--muted); font-size: .9rem; }
+  input[type=text], input[type=password], input[type=number], select, textarea {
+    font: inherit; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  textarea { min-height: 84px; resize: vertical; }
+  ul.list { list-style: none; margin: 8px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+  ul.list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 10px; border-top: 1px solid var(--line); }
+  ul.list li:first-child { border-top: none; }
+  ul.list li span { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9rem; }
+  ul.list li.empty { color: var(--muted); }
+  .warnings { background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; margin-top: 12px; font-size: .9rem; }
+  .warnings ul { margin: 4px 0 0; padding-left: 20px; }
+  .warnings li { overflow-wrap: anywhere; }
+  .message { margin-top: 12px; min-height: 1.5em; }
+  .actions { margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>rex-addons</h1>
+  <div id="host" class="muted">Loading…</div>
+  <div id="token" class="card" hidden>
+    <label class="field" for="token-input">API token
+      <div class="help">This rex-addons was started with REX_ADDONS_TOKEN. Enter it once; this browser keeps it.</div>
+    </label>
+    <input id="token-input" type="password" autocomplete="off">
+    <div class="actions"><button class="primary" id="token-save">Use this token</button></div>
+  </div>
+  <div id="addons"></div>
+</main>
+<script>
+"use strict";
+const $ = (tag, props = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value !== undefined && value !== null && value !== false) node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) if (child !== null && child !== undefined) node.append(child);
+  return node;
+};
+const MASK = "********";
+let token = "";
+try { token = localStorage.getItem("rex-addons-token") || ""; } catch {}
+const open = new Set();
+// Each addon's settings, kept across redraws so nothing typed is lost.
+const bodies = new Map();
+let polling = null;
+
+async function api(method, path, body) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(`/api/${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const answer = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    document.getElementById("token").hidden = false;
+    throw new Error("enter the API token above");
+  }
+  if (!response.ok) throw new Error(answer.error || `rex-addons answered ${response.status}`);
+  return answer;
+}
+
+document.getElementById("token-save").addEventListener("click", () => {
+  token = document.getElementById("token-input").value.trim();
+  try { localStorage.setItem("rex-addons-token", token); } catch {}
+  document.getElementById("token").hidden = true;
+  load();
+});
+
+function ago(seconds) {
+  if (!seconds) return "never";
+  const minutes = Math.round((Date.now() / 1000 - seconds) / 60);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return new Date(seconds * 1000).toLocaleDateString();
+}
+
+// The entries typed or pasted into a list: one per line, commas too.
+const entries = (text) => text.split(/[\n,]+/).map((line) => line.trim()).filter(Boolean);
+
+function listField(field, value) {
+  const rows = [...(Array.isArray(value) ? value : [])];
+  const list = $("ul", { class: "list" });
+  const draw = () => {
+    list.replaceChildren(...(rows.length ? rows.map((row, at) => $("li", {},
+      $("span", {}, row),
+      $("button", { class: "link", type: "button", "aria-label": `Remove ${row}`, onclick: () => { rows.splice(at, 1); draw(); } }, "Remove"),
+    )) : [$("li", { class: "empty" }, "None yet")]));
+  };
+  draw();
+  const paste = $("textarea", { id: `f-${field.key}`, placeholder: "Paste here, one per line" });
+  const add = () => {
+    for (const entry of entries(paste.value)) if (!rows.includes(entry)) rows.push(entry);
+    paste.value = "";
+    draw();
+  };
+  return {
+    node: [list, paste, $("div", { class: "row actions" }, $("button", { type: "button", onclick: add }, "Add to the list"))],
+    // What is still in the paste box counts too, so Save never loses it.
+    value: () => { add(); return [...rows]; },
+  };
+}
+
+function control(field, value) {
+  const id = `f-${field.key}`;
+  switch (field.type) {
+    case "bool": {
+      const box = $("input", { type: "checkbox", id, checked: value === true });
+      return { node: box, value: () => box.checked, inline: true };
+    }
+    case "number": {
+      const input = $("input", { type: "number", id, value: value ?? "", step: "any" });
+      return { node: input, value: () => (input.value.trim() === "" ? null : Number(input.value)) };
+    }
+    case "select": {
+      const select = $("select", { id }, (field.options || []).map((o) => $("option", { value: o.value, selected: o.value === value }, o.label)));
+      return { node: select, value: () => select.value };
+    }
+    case "list":
+      return listField(field, value);
+    case "secret": {
+      const saved = typeof value === "string" && value !== "";
+      const input = $("input", { type: "password", id, autocomplete: "off", placeholder: saved ? "Saved. Leave it blank to keep it." : "" });
+      return { node: input, value: () => (input.value === "" ? (saved ? MASK : "") : input.value) };
+    }
+    default: {
+      const input = $("input", { type: "text", id, value: value ?? "", placeholder: field.type === "host" ? "Like 192.168.1.20:8096" : "" });
+      return { node: input, value: () => input.value.trim() };
+    }
+  }
+}
+
+async function settings(id, into, done) {
+  into.replaceChildren($("div", { class: "muted" }, "Loading settings…"));
+  const addon = await api("GET", `addons/${encodeURIComponent(id)}`);
+  const fields = addon.manifest.config || [];
+  if (!fields.length) {
+    into.replaceChildren($("div", { class: "muted" }, "This addon has no settings."));
+    return;
+  }
+  const controls = fields.map((field) => ({ field, ...control(field, addon.config[field.key]) }));
+  const message = $("div", { class: "message", role: "status" });
+  const save = $("button", { class: "primary", type: "button" }, "Save");
+  save.addEventListener("click", async () => {
+    const body = {};
+    for (const { field, value } of controls) body[field.key] = value();
+    save.disabled = true;
+    message.className = "message muted";
+    message.textContent = "Saving…";
+    try {
+      await api("PUT", `addons/${encodeURIComponent(id)}/config`, body);
+      message.className = "message good";
+      message.textContent = "Saved. It is syncing now; new titles show in Plex in a minute or two.";
+      done();
+    } catch (error) {
+      message.className = "message bad";
+      message.textContent = error.message;
+    } finally {
+      save.disabled = false;
+    }
+  });
+  into.replaceChildren(
+    ...controls.map(({ field, node, inline }) => {
+      const label = $("label", { class: "field", for: `f-${field.key}` }, `${field.label || field.key}${field.required ? " *" : ""}`,
+        field.help ? $("div", { class: "help" }, field.help) : null);
+      return inline ? $("div", { class: "row" }, node, label) : $("div", {}, label, node);
+    }),
+    $("div", { class: "row actions" }, save),
+    message,
+  );
+}
+
+function card(addon) {
+  const id = addon.id;
+  if (!bodies.has(id)) bodies.set(id, $("div"));
+  const body = bodies.get(id);
+  const state = addon.state === "syncing" ? $("span", {}, "Syncing…")
+    : addon.state === "error" ? $("span", { class: "bad" }, addon.error || "the last sync failed")
+    : $("span", {}, `${addon.items + (addon.held || 0)} titles · synced ${ago(addon.last_sync)}`);
+  const note = $("div", { class: "message", role: "status" });
+  const act = (label, run, primary) => $("button", { type: "button", class: primary ? "primary" : "", onclick: async (event) => {
+    event.target.disabled = true;
+    try { await run(); } catch (error) { note.className = "message bad"; note.textContent = error.message; }
+    event.target.disabled = false;
+  } }, label);
+  const toggle = $("button", { type: "button", "aria-expanded": open.has(id) ? "true" : "false" }, open.has(id) ? "Hide settings" : "Settings");
+  const show = async () => {
+    try { await settings(id, body, () => watch()); } catch (error) { body.replaceChildren($("div", { class: "bad" }, error.message)); }
+  };
+  toggle.addEventListener("click", () => {
+    if (open.has(id)) { open.delete(id); body.replaceChildren(); toggle.textContent = "Settings"; toggle.setAttribute("aria-expanded", "false"); }
+    else { open.add(id); toggle.textContent = "Hide settings"; toggle.setAttribute("aria-expanded", "true"); show(); }
+  });
+  if (open.has(id) && !body.childElementCount) show();
+  const warnings = addon.warnings && addon.warnings.count ? $("div", { class: "warnings" },
+    $("strong", {}, addon.warnings.count === 1 ? "1 thing was left out last sync" : `${addon.warnings.count} things were left out last sync`),
+    $("ul", {}, addon.warnings.first.map((line) => $("li", {}, line))),
+    addon.warnings.count > addon.warnings.first.length ? $("div", { class: "muted" }, `and ${addon.warnings.count - addon.warnings.first.length} more`) : null,
+  ) : null;
+  return $("section", { class: "card", "aria-label": addon.name },
+    $("div", { class: "row spread" },
+      $("div", {}, $("h2", {}, addon.name), $("div", { class: "muted" }, `version ${addon.version}${addon.enabled ? "" : " · turned off"}`)),
+      $("div", { class: "row" },
+        addon.enabled && addon.provides && addon.provides.includes("content")
+          ? act("Sync now", async () => { await api("POST", `addons/${encodeURIComponent(id)}/sync`, {}); watch(); }) : null,
+        toggle),
+    ),
+    $("div", { class: "message" }, state),
+    warnings,
+    addon.update_available && addon.repo ? $("div", { class: "row actions" },
+      $("span", {}, "A new version is available."),
+      act("Update", async () => {
+        if (addon.update_hosts && !confirm(`The new version can reach: ${addon.update_hosts.join(", ")}. Update?`)) return;
+        await api("POST", "addons", { repo: addon.repo, addon: id });
+        watch();
+      }, true)) : null,
+    note,
+    body,
+  );
+}
+
+let shown = "";
+async function load() {
+  let status;
+  try {
+    status = await api("GET", "status");
+  } catch (error) {
+    document.getElementById("host").textContent = error.message;
+    return false;
+  }
+  document.getElementById("host").replaceChildren(
+    `rex-addons ${status.version} · rex `,
+    status.rex.reachable ? $("span", { class: "good" }, "reachable") : $("span", { class: "bad" }, `not reachable at ${status.rex.url}`),
+  );
+  // Redrawn only when something changed, so a half-typed setting is kept.
+  const now = JSON.stringify(status.addons);
+  if (now !== shown) {
+    shown = now;
+    const list = document.getElementById("addons");
+    const typing = list.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
+    if (!typing) list.replaceChildren(...(status.addons.length ? status.addons.map(card) : [$("div", { class: "card muted" }, "No addons are installed.")]));
+    else shown = "";
+  }
+  return status.addons.some((addon) => addon.state === "syncing");
+}
+
+// After a save or a sync, look every 2 s until nothing syncs.
+function watch() {
+  clearInterval(polling);
+  let ticks = 0;
+  polling = setInterval(async () => {
+    const busy = await load();
+    if ((!busy && ticks > 1) || ++ticks > 600) clearInterval(polling);
+  }, 2000);
+}
+
+load().then((busy) => { if (busy) watch(); });
+setInterval(load, 60000);
+</script>
+</body>
+</html>

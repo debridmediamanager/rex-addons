@@ -66,6 +66,35 @@ fn from_a_page(request: &Request) -> bool {
     request.headers().iter().any(|h| h.field.equiv("Origin") || (h.field.equiv("Sec-Fetch-Site") && !h.value.as_str().eq_ignore_ascii_case("none")))
 }
 
+/// A web page asking the API: anything but the settings page served here, in a browser that
+/// says where a request comes from (`Sec-Fetch-Site`, or `Origin` from older ones), is refused,
+/// so no website the person visits can drive it. Programs send neither header.
+fn from_another_page(request: &Request) -> bool {
+    let value = |name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_ascii_lowercase());
+    let site = value("Sec-Fetch-Site");
+    if site.as_deref().is_some_and(|site| site != "same-origin" && site != "none") {
+        return true;
+    }
+    match (value("Origin"), value("Host")) {
+        (Some(origin), Some(host)) => origin != format!("http://{host}"),
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// The settings page: one file, nothing fetched from elsewhere.
+const PAGE: &str = include_str!("settings.html");
+
+fn page(request: Request) {
+    let response = Response::from_string(PAGE)
+        .with_header(header("Content-Type", "text/html; charset=utf-8"))
+        .with_header(header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"))
+        .with_header(header("X-Frame-Options", "DENY"))
+        .with_header(header("Referrer-Policy", "no-referrer"))
+        .with_header(header("Cache-Control", "no-store"));
+    let _ = request.respond(response);
+}
+
 fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
     let peer = request.remote_addr().map(|addr| addr.ip());
     let url = request.url().to_string();
@@ -85,7 +114,8 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
             None => subtitles(app, request, &url),
         };
     }
-    if !path.starts_with("/api/") && !path.starts_with("/relay/") {
+    let is_page = path == "/" && matches!(request.method(), Method::Get | Method::Head);
+    if !is_page && !path.starts_with("/api/") && !path.starts_with("/relay/") {
         let _ = request.respond(error(404, "not found"));
         return;
     }
@@ -99,6 +129,13 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
     }
     if !host_is_ours(&request, app.listen) {
         let _ = request.respond(error(403, "the management API answers only requests addressed to this host"));
+        return;
+    }
+    if is_page {
+        return page(request);
+    }
+    if from_another_page(&request) {
+        let _ = request.respond(error(403, "the management API answers no web page but its own settings page"));
         return;
     }
     if let Some(token) = token {
@@ -463,6 +500,57 @@ mod tests {
         // rex on the home network may still read bytes.
         let bytes = status(agent().get(&format!("http://{lan}:{port}/bytes/demo/nothing")).call());
         assert_eq!(bytes.status(), 404);
+    }
+
+    /// The settings page is served at `/` on this device only, framed by nothing, and only it,
+    /// of all web pages, may drive the API: another site's page is refused however it asks.
+    #[test]
+    fn the_settings_page_is_ours_and_no_other_page_drives_the_api() {
+        let (app, addr) = start("0.0.0.0:0", json!([]), "export default { items() { return []; }, open() {} };");
+        let port = addr.port();
+        let page = status(agent().get(&format!("http://127.0.0.1:{port}/")).set("Sec-Fetch-Site", "none").call());
+        assert_eq!((page.status(), page.header("Content-Type")), (200, Some("text/html; charset=utf-8")));
+        assert_eq!(page.header("X-Frame-Options"), Some("DENY"));
+        assert!(page.header("Content-Security-Policy").unwrap().contains("frame-ancestors 'none'"));
+        let html = page.into_string().unwrap();
+        assert!(html.contains("<title>rex-addons</title>") && html.contains("fetch(`/api/${path}`"), "{html}");
+        // A link from another site opens it too; it holds nothing but the page.
+        assert_eq!(status(agent().get(&format!("http://127.0.0.1:{port}/")).set("Sec-Fetch-Site", "cross-site").call()).status(), 200);
+        // DNS rebinding: a name of its own is refused, the page as the API.
+        assert_eq!(status(agent().get(&format!("http://127.0.0.1:{port}/")).set("Host", &format!("evil.example:{port}")).call()).status(), 403);
+        assert_eq!(status(agent().post(&format!("http://127.0.0.1:{port}/")).call()).status(), 404);
+        assert_eq!(status(agent().get(&format!("http://127.0.0.1:{port}/other")).call()).status(), 404);
+
+        let api = format!("http://127.0.0.1:{port}/api/addons/demo/config");
+        let put = |headers: &[(&str, &str)]| {
+            let request = headers.iter().fold(agent().put(&api), |request, (name, value)| request.set(name, value));
+            status(request.send_string("{}")).status()
+        };
+        // Programs (no header), a person typing an address, and the page itself.
+        assert_eq!(put(&[]), 200);
+        assert_eq!(put(&[("Sec-Fetch-Site", "none")]), 200);
+        let own = format!("http://127.0.0.1:{port}");
+        assert_eq!(put(&[("Sec-Fetch-Site", "same-origin"), ("Origin", &own)]), 200);
+        assert_eq!(put(&[("Origin", &own)]), 200, "an older browser, Origin only");
+        for headers in [
+            vec![("Sec-Fetch-Site", "cross-site")],
+            vec![("Sec-Fetch-Site", "same-site")],
+            vec![("Origin", "https://evil.example")],
+            vec![("Origin", "null")],
+            // Another program on this device serving a page on another port.
+            vec![("Sec-Fetch-Site", "same-site"), ("Origin", "http://127.0.0.1:8080")],
+            vec![("Origin", "http://127.0.0.1:8080")],
+        ] {
+            assert_eq!(put(&headers), 403, "{headers:?}");
+        }
+        let refused = status(agent().get(&format!("http://127.0.0.1:{port}/api/status")).set("Sec-Fetch-Site", "cross-site").call());
+        assert_eq!(refused.into_string().unwrap(), r#"{"error":"the management API answers no web page but its own settings page"}"#);
+        let Some(lan) = lan_ip() else {
+            let _ = std::fs::remove_dir_all(&app.data);
+            return;
+        };
+        assert_eq!(status(agent().get(&format!("http://{lan}:{port}/")).call()).status(), 403);
+        let _ = std::fs::remove_dir_all(&app.data);
     }
 
     #[test]

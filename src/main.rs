@@ -8,6 +8,8 @@ mod app;
 mod calls_tests;
 mod check;
 mod git;
+#[cfg(test)]
+mod internet_archive_tests;
 mod net;
 mod probe;
 mod repos;

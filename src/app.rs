@@ -789,12 +789,38 @@ impl App {
             return Err(format!("set {label} first"));
         }
         let env = self.env(id, &manifest, &config, &source, storage, true);
-        let collections = || -> Result<usize, String> {
+        let collections = |run: &mut Run| -> Result<usize, String> {
             if !provides.iter().any(|g| g == "collections") { return Ok(0); }
             let answer = sandbox::call(&env, "collections", &[call_ctx(&manifest, &config)], sandbox::ITEMS)?;
-            if !answer.is_array() { return Err("collections() must return a list of collections".into()); }
-            let (status, reply) = self.feed_call(id, "PUT", &format!("/rex/feed/{}/collections", source_name(id)), &json!({"collections": answer}))?;
+            // A list, or (rex-addons 0.12) `{collections, warnings, sync_again_in}`: what one list
+            // that failed keeps from its last sync, said in the app, and when to try again.
+            let (lists, notes, again) = match &answer {
+                Json::Array(_) => (answer.clone(), Vec::new(), None),
+                Json::Object(object) if object.get("collections").is_some_and(Json::is_array) => (
+                    object["collections"].clone(),
+                    object.get("warnings").and_then(Json::as_array).into_iter().flatten()
+                        .filter_map(Json::as_str).map(|w| w.chars().take(300).collect::<String>()).collect::<Vec<_>>(),
+                    object.get("sync_again_in").and_then(Json::as_f64).filter(|n| *n > 0.0)
+                        .map(|n| (n as u64).clamp(RETRY_AFTER.0, RETRY_AFTER.1)),
+                ),
+                _ => return Err("collections() must return a list of collections, or {collections, warnings, sync_again_in}".into()),
+            };
+            let (status, reply) = self.feed_call(id, "PUT", &format!("/rex/feed/{}/collections", source_name(id)), &json!({"collections": lists}))?;
             if status != 200 { return Err(format!("rex refused collections ({status}): {}", reply["error"])); }
+            for note in &notes {
+                warn(id, note);
+            }
+            if let Some(addon) = self.addons.lock().unwrap().get_mut(id) {
+                // An addon of collections alone has no pages to start its warnings afresh.
+                if !provides.iter().any(|g| g == "content") {
+                    (addon.warned, addon.warnings) = (0, Vec::new());
+                }
+                warned(addon, notes);
+            }
+            run.again_in = match (run.again_in, again) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             Ok(reply["titles"].as_u64().unwrap_or_default() as usize)
         };
         // A collection or subtitle addon can register and sync without providing its own titles.
@@ -813,7 +839,7 @@ impl App {
                 save_bookkeeping(self, addon);
             }
             self.register(id, &manifest, &provides)?;
-            return Ok((collections()?, 0, true));
+            return Ok((collections(run)?, 0, true));
         }
         let mut ctx = call_ctx(&manifest, &config);
         ctx["reason"] = json!(reason);
@@ -903,7 +929,7 @@ impl App {
         if !every {
             self.remove_titles(id, removed, &seen.ids)?;
         }
-        collections()?;
+        collections(run)?;
         let mut addons = self.addons.lock().unwrap();
         let addon = addons.get_mut(id).ok_or("removed")?;
         // An empty set changes nothing in rex, nor here.

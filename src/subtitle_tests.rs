@@ -538,3 +538,34 @@ fn translations_waiting_for_an_addon_are_bounded() {
     app.remove("busy").unwrap();
     let _ = std::fs::remove_dir_all(&app.data);
 }
+
+/// A collections addon says which list failed and when to try again, as `items()` can: Watchlist
+/// Sync keeps a list that failed (MDBList refusing its key, 2026-12-07) from its last sync, and
+/// a bare list of collections gave it no way to say so in the app.
+#[test]
+fn a_collections_answer_carries_warnings_and_a_sooner_sync() {
+    let (rex, sent) = rex();
+    let data = data("curates-warns");
+    let app = App::new(data.clone(), rex, "127.0.0.1:9".parse().unwrap(), None, None);
+    let source = "export default { collections() { return { collections: [{title: 'Top', items: [{kind: 'movie', ids: {imdb: 'tt0032599'}}]}],
+        warnings: ['MDBList list IMDb Top Shows: MDBList refused the API key; its members from the last sync are kept'], sync_again_in: 3600 }; } };";
+    app.install(&json!({"id": "lists", "name": "Lists", "version": "1.0.0", "host": "0.12"}), source, None).unwrap();
+    assert!(app.start_sync("lists", false, "install"));
+    let status = idle(&app, "lists");
+    assert_eq!(status["error"], Json::Null, "{status}");
+    assert_eq!(status["warnings"]["count"], 1);
+    assert!(status["warnings"]["first"][0].as_str().unwrap().starts_with("MDBList list IMDb Top Shows"));
+    let sooner = app.addons.lock().unwrap()["lists"].sooner.unwrap();
+    assert!((3599..=3602).contains(&(sooner - crate::app::now())), "{sooner}");
+    let sent = sent.lock().unwrap().clone();
+    let pushed: Vec<Json> = sent.iter().filter(|(url, _)| url == "/rex/feed/addon-lists/collections").map(|(_, body)| body.clone()).collect();
+    assert_eq!(pushed, [json!({"collections": [{"title": "Top", "items": [{"kind": "movie", "ids": {"imdb": "tt0032599"}}]}]})]);
+    // A list of collections, as before, still works; anything else is the addon's error.
+    app.install(&json!({"id": "plain", "name": "Plain", "version": "1.0.0", "host": "0.11"}), "export default { collections() { return []; } };", None).unwrap();
+    assert!(app.start_sync("plain", false, "install"));
+    assert_eq!(idle(&app, "plain")["error"], Json::Null);
+    app.install(&json!({"id": "odd", "name": "Odd", "version": "1.0.0", "host": "0.11"}), "export default { collections() { return {lists: []}; } };", None).unwrap();
+    assert!(app.start_sync("odd", false, "install"));
+    assert!(idle(&app, "odd")["error"].as_str().unwrap().starts_with("collections() must return a list"));
+    let _ = std::fs::remove_dir_all(&data);
+}

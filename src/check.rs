@@ -84,7 +84,20 @@ fn check_collections(app: &Arc<App>, id: &str, manifest: &Manifest, config: &Map
         Ok(answer) => answer,
         Err(error) => return fail(&format!("collections(): {}", app::masked(id, &error))),
     };
-    let Some(lists) = answer.as_array() else {
+    // A list, or (rex-addons 0.12) {collections, warnings, sync_again_in}.
+    let lists = match answer.get("collections").filter(|_| answer.is_object()) {
+        Some(lists) => {
+            for note in answer["warnings"].as_array().into_iter().flatten().filter_map(Json::as_str) {
+                self::note(&format!("the addon says: {}", app::masked(id, note)));
+            }
+            if let Some(seconds) = answer["sync_again_in"].as_u64() {
+                self::note(&format!("the addon asks to be synced again in {seconds} s"));
+            }
+            lists
+        }
+        None => &answer,
+    };
+    let Some(lists) = lists.as_array() else {
         return fail("collections() must return a list of collections, such as [{\"title\": \"Weekend picks\", \"items\": [...]}]");
     };
     let mut failed = false;

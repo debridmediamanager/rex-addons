@@ -67,6 +67,45 @@ pub fn run(args: &[String]) -> i32 {
     i32::from(failed)
 }
 
+/// An addon that curates collections and lists no titles: runs `collections()` once and says
+/// what came back, as rex-addons would send it to rex.
+fn check_collections(app: &Arc<App>, id: &str, manifest: &Manifest, config: &Map<String, Json>, source: &str, data: Option<&Path>, temp: &Path) -> bool {
+    let installed = data.map(|data| data.join("addons").join(id)).filter(|dir| dir.join("manifest.json").exists());
+    let storage = Arc::new(Storage::open(match installed {
+        Some(dir) => dir.join("storage.json"),
+        None => {
+            let _ = std::fs::create_dir_all(temp);
+            temp.join("storage.json")
+        }
+    }));
+    let env = app.env(id, manifest, config, source, storage, true);
+    let started = Instant::now();
+    let answer = match sandbox::call(&env, "collections", &[app::call_ctx(manifest, config)], sandbox::ITEMS) {
+        Ok(answer) => answer,
+        Err(error) => return fail(&format!("collections(): {}", app::masked(id, &error))),
+    };
+    let Some(lists) = answer.as_array() else {
+        return fail("collections() must return a list of collections, such as [{\"title\": \"Weekend picks\", \"items\": [...]}]");
+    };
+    let mut failed = false;
+    let mut entries = 0;
+    for (n, list) in lists.iter().enumerate() {
+        match (list["title"].as_str().filter(|t| !t.trim().is_empty()), list["items"].as_array()) {
+            (Some(_), Some(items)) => entries += items.len(),
+            _ => failed = fail(&format!("collections()[{n}] needs a title and a list of items")),
+        }
+    }
+    ok(&format!("collections(): {} collections, {entries} entries, in {:.1} s", lists.len(), started.elapsed().as_secs_f64()));
+    if let Some(list) = lists.first() {
+        let mut shown = list.clone();
+        if let Some(items) = shown["items"].as_array_mut() {
+            items.truncate(3);
+        }
+        println!("first collection (its first 3 entries):\n{}", app::masked(id, &serde_json::to_string_pretty(&shown).unwrap()));
+    }
+    failed
+}
+
 fn ok(text: &str) {
     println!("ok    {text}");
 }
@@ -129,11 +168,14 @@ fn check(folder: &Path, config: Option<&str>, open: Option<&str>, ffprobe: Optio
         }
         return true;
     }
+    app::mask_secrets(&id, manifest.secrets(&config));
     if !names.iter().any(|name| name == "items") {
+        if names.iter().any(|name| name == "collections") {
+            return check_collections(&app, &id, &manifest, &config, &source, data, temp);
+        }
         note("it has no titles (no items() and open()), and check tries titles only: try its subtitles through a running rex-addons (docs/writing-addons.md#subtitle-addons)");
         return false;
     }
-    app::mask_secrets(&id, manifest.secrets(&config));
     // The installed addon's storage when --data has one, else a throwaway one.
     let installed = data.map(|data| data.join("addons").join(&id)).filter(|dir| dir.join("manifest.json").exists());
     let storage = Arc::new(Storage::open(match installed {
@@ -258,6 +300,15 @@ mod tests {
         let changes = folder("changes", paged, "export default { items(ctx) { return ctx.full ? [] : {partial: true, items: [], removed: ['a']}; }, open() {} };");
         assert_eq!(checked(&changes, &["--since", "1794489288"]), 0);
         assert_eq!(checked(&changes, &["--since", "yesterday"]), 2);
+        // A collections addon lists no titles: check runs collections() and fails a malformed answer.
+        // It said only "try its subtitles" before, whatever collections() returned.
+        let lists = json!({"id": "lists", "name": "Lists", "version": "1.0.0", "host": "0.11"});
+        let curated = folder("curated", lists.clone(), "export default { collections() { return [{title: 'Weekend', items: [{kind: 'movie', ids: {imdb: 'tt0032599'}}]}]; } };");
+        assert_eq!(checked(&curated, &[]), 0);
+        let malformed = folder("malformed", lists.clone(), "export default { collections() { return [{items: 'tt0032599'}]; } };");
+        assert_eq!(checked(&malformed, &[]), 1);
+        let down = folder("down", lists, "export default { collections() { throw new Error('trakt answered 503'); } };");
+        assert_eq!(checked(&down, &[]), 1);
         // Asked wrongly: no folder, a flag without its value, one it doesn't know.
         assert_eq!(run(&[]), 2);
         assert_eq!(checked(&dir, &["--open"]), 2);

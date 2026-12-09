@@ -1,0 +1,36 @@
+# rex-addons for a Linux host, beside rex's own image. Built natively per platform (the
+# workflow runs an amd64 and an arm64 runner): rquickjs compiles QuickJS's C, which is slow
+# under emulation.
+ARG BUILDER=rust:1-bookworm
+ARG RUNTIME=debian:bookworm-slim
+
+FROM ${BUILDER} AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo build --release --locked && strip target/release/rex-addons
+
+# bookworm, as the binary was built against its glibc. ffprobe checks each title once, without
+# which rex holds every item unshown; ca-certificates for the addons' HTTPS.
+FROM ${RUNTIME}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 1000 --user-group --no-create-home --home-dir /data rex-addons \
+ && mkdir -p /data && chown rex-addons:rex-addons /data
+
+COPY --from=build /src/target/release/rex-addons /usr/local/bin/rex-addons
+# Installed on the first start and updated when a newer image bundles a newer version. Only
+# this repository's addons: other repositories are added in the settings page.
+COPY addons /opt/rex-addons/addons
+COPY LICENSE /opt/rex-addons/LICENSE
+
+USER rex-addons
+VOLUME /data
+EXPOSE 32410
+
+# rex and rex-addons share the host's network (both `network_mode: host`), so the defaults
+# reach rex at 127.0.0.1:32400 and keep rex-addons on loopback. Arguments given to `docker run`
+# or a compose `command:` replace CMD's two flags, so give both when changing one.
+ENTRYPOINT ["rex-addons", "--data", "/data", "--ffprobe", "/usr/bin/ffprobe", "--bundled", "/opt/rex-addons/addons"]
+CMD ["--listen", "127.0.0.1:32410", "--rex", "http://127.0.0.1:32400"]

@@ -143,6 +143,34 @@ addons, syncs them, updates them and changes their settings, with no commands.
 It talks to rex at `http://127.0.0.1:32400` unless you give `--rex`. rex shows nothing it hasn't
 been told the format of, so every title is checked once with ffprobe.
 
+### In Docker, on Linux
+
+`ghcr.io/debridmediamanager/rex-addons` (amd64 and arm64) carries ffprobe and the Internet Archive
+addon, and keeps everything it writes in `/data`. Run it beside [rex's image](https://github.com/debridmediamanager/rex/blob/main/docs/setup.md#docker),
+both on the host's network:
+
+```yaml
+services:
+  rex:
+    image: ghcr.io/debridmediamanager/rex:0.6.0
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./rex:/config
+  rex-addons:
+    image: ghcr.io/debridmediamanager/rex-addons:0.12.0
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./rex-addons:/data
+```
+
+The folder for `/data` must be writable by user 1000. The Internet Archive films come into rex on the
+first start. The settings page and the API answer only this machine: open
+`http://127.0.0.1:32410/` on the Docker host itself, or through an SSH tunnel
+(`ssh -L 32410:127.0.0.1:32410 <host>`). With rex on another port, give both flags:
+`command: ["--listen", "127.0.0.1:32410", "--rex", "http://127.0.0.1:32500"]`.
+
 ## Good to know
 
 - Each addon is its own source in rex (`addon-<id>`). Removing an addon removes its titles from rex.

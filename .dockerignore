@@ -4,3 +4,4 @@
 !src
 !addons
 !LICENSE
+!docker-entrypoint.sh

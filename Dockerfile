@@ -24,13 +24,15 @@ COPY --from=build /src/target/release/rex-addons /usr/local/bin/rex-addons
 # this repository's addons: other repositories are added in the settings page.
 COPY addons /opt/rex-addons/addons
 COPY LICENSE /opt/rex-addons/LICENSE
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-USER rex-addons
+# No USER: the entrypoint starts as root only to make /data the rex-addons user's, then runs
+# rex-addons as that user (docker-entrypoint.sh). A --user start skips both.
 VOLUME /data
 EXPOSE 32410
 
 # rex and rex-addons share the host's network (both `network_mode: host`), so the defaults
 # reach rex at 127.0.0.1:32400 and keep rex-addons on loopback. Arguments given to `docker run`
 # or a compose `command:` replace CMD's two flags, so give both when changing one.
-ENTRYPOINT ["rex-addons", "--data", "/data", "--ffprobe", "/usr/bin/ffprobe", "--bundled", "/opt/rex-addons/addons"]
+ENTRYPOINT ["docker-entrypoint.sh", "rex-addons", "--data", "/data", "--ffprobe", "/usr/bin/ffprobe", "--bundled", "/opt/rex-addons/addons"]
 CMD ["--listen", "127.0.0.1:32410", "--rex", "http://127.0.0.1:32400"]

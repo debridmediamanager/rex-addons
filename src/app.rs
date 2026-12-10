@@ -294,7 +294,11 @@ pub fn source_name(id: &str) -> String {
 
 impl App {
     pub fn new(data: PathBuf, rex: String, listen: SocketAddr, ffprobe: Option<String>, bundled: Option<&Path>) -> Arc<App> {
-        std::fs::create_dir_all(data.join("addons")).expect("cannot create the data directory");
+        if let Err(e) = std::fs::create_dir_all(data.join("addons")) {
+            // A message a person can act on, not a panic's backtrace hint.
+            eprintln!("rex-addons cannot write its data directory {}: {e}. Give it a directory this user owns, or start the image without --user", data.display());
+            std::process::exit(1);
+        }
         let saved = read_json(&data.join("repos.json")).unwrap_or(Json::Null);
         let repos = Repos {
             list: saved["repos"].as_array().into_iter().flatten().filter_map(Repo::from_json).collect(),

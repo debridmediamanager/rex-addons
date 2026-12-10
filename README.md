@@ -158,14 +158,15 @@ services:
     volumes:
       - ./rex:/config
   rex-addons:
-    image: ghcr.io/debridmediamanager/rex-addons:0.12.0
+    image: ghcr.io/debridmediamanager/rex-addons:0.12.1
     restart: unless-stopped
     network_mode: host
     volumes:
       - ./rex-addons:/data
 ```
 
-The folder for `/data` must be writable by user 1000. The Internet Archive films come into rex on the
+rex-addons runs as user 1000 and makes the `/data` folder its own on start, so a new folder
+Docker creates works. Started with `--user`, it runs as that user, whose folder `/data` must be. The Internet Archive films come into rex on the
 first start. The settings page and the API answer only this machine: open
 `http://127.0.0.1:32410/` on the Docker host itself, or through an SSH tunnel
 (`ssh -L 32410:127.0.0.1:32410 <host>`). With rex on another port, give both flags:

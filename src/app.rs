@@ -968,6 +968,32 @@ impl App {
         Ok((ids - held, held, every))
     }
 
+    /// On start: gives rex this host's address again where the one it has is another, since a sync
+    /// may be hours away and until it nothing plays. `false` while rex does not answer.
+    pub fn reregister(&self) -> bool {
+        let synced: Vec<(String, Arc<Manifest>, Vec<String>)> = self.addons.lock().unwrap().values()
+            .filter(|a| a.enabled && a.last_sync.is_some() && a.manifest.retired().is_none())
+            .map(|a| (a.manifest.id.clone(), a.manifest.clone(), a.provides.clone()))
+            .collect();
+        if synced.is_empty() {
+            return true;
+        }
+        if !self.rex_reachable() {
+            return false;
+        }
+        for (id, manifest, provides) in synced {
+            // Only a source rex still has: one it lost, or was told to forget, comes back by a sync.
+            let Ok((200, known)) = self.rex_call("GET", &format!("/rex/sources/{}", source_name(&id)), None) else { continue };
+            let url = format!("{}/bytes/{id}", self.public_base());
+            let Some(old) = known["url"].as_str().filter(|old| *old != url) else { continue };
+            match self.register(&id, &manifest, &provides) {
+                Ok(()) => log(&id, &format!("rex reads it at {url} now, not {old}")),
+                Err(error) => warn(&id, &error),
+            }
+        }
+        true
+    }
+
     /// Registers the addon as rex's source `addon-<id>`, with the libraries its manifest declares
     /// and, for one that finds or translates subtitles, where rex asks it for them.
     fn register(&self, id: &str, manifest: &Manifest, provides: &[String]) -> Result<(), String> {
@@ -2404,6 +2430,48 @@ mod sync_tests {
         assert_eq!(first["url"], "http://rex-addons:9/bytes/adv");
         assert_eq!(first["subtitles"]["url"], "http://rex-addons:9/subtitles/adv");
         assert_eq!(app.byte_base("adv"), "http://127.0.0.1:9/bytes/adv");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Host networking switched on (TrueNAS, 2026-12-11): rex kept the container's name until the
+    /// next sync, and every play was a 502. On start rex is told the new address, and only where
+    /// it still has the source at another.
+    #[test]
+    fn a_start_gives_rex_the_address_that_changed() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let rex = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let put: Arc<Mutex<Vec<(String, Json)>>> = Arc::default();
+        let puts = put.clone();
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let (mut body, path) = (String::new(), request.url().to_string());
+                let _ = request.as_reader().read_to_string(&mut body);
+                let (status, answer) = match (request.method().as_str(), path.as_str()) {
+                    ("PUT", _) => {
+                        puts.lock().unwrap().push((path, serde_json::from_str(&body).unwrap()));
+                        (200, json!({}))
+                    }
+                    (_, "/rex/sources/addon-moved") => (200, json!({"url": "http://rex-addons:9/bytes/moved"})),
+                    (_, "/rex/sources/addon-same") => (200, json!({"url": "http://127.0.0.1:9/bytes/same"})),
+                    (_, "/identity") => (200, json!({})),
+                    _ => (404, json!({"error": "no such source"})),
+                };
+                let _ = request.respond(tiny_http::Response::from_string(answer.to_string()).with_status_code(status));
+            }
+        });
+        let data = std::env::temp_dir().join(format!("rex-addons-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let app = App::new(data.clone(), rex, "127.0.0.1:9".parse().unwrap(), None, None);
+        for id in ["moved", "same", "forgotten", "unsynced"] {
+            app.install(&json!({"id": id, "name": id, "version": "1.0.0"}), "export default { items() { return []; }, open() {} };", None).unwrap();
+            app.addons.lock().unwrap().get_mut(id).unwrap().last_sync = (id != "unsynced").then_some(1);
+        }
+        assert!(app.reregister());
+        assert_eq!(*put.lock().unwrap(), [("/rex/sources/addon-moved".to_string(), json!({"url": "http://127.0.0.1:9/bytes/moved"}))]);
+        // Nothing is tried, or given up on, while rex does not answer.
+        let alone = App::new(data.clone(), "http://127.0.0.1:1".into(), "127.0.0.1:9".parse().unwrap(), None, None);
+        alone.addons.lock().unwrap().get_mut("moved").unwrap().last_sync = Some(1);
+        assert!(!alone.reregister());
         let _ = std::fs::remove_dir_all(&data);
     }
 

@@ -135,7 +135,9 @@ fn main() {
         app::warn("host", "no REX_ADDONS_TOKEN: the management API is open to every program on this device");
     }
     let scheduler = app.clone();
+    let mut registered = false;
     std::thread::spawn(move || loop {
+        registered = registered || scheduler.reregister();
         let due = scheduler.due();
         // rex may start after this host: nothing is tried, and nothing counts as failed, until it answers.
         if !due.is_empty() && scheduler.rex_reachable() {

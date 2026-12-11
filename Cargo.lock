@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "rex-addons"
-version = "0.12.3"
+version = "0.12.4"
 dependencies = [
  "flate2",
  "hmac",

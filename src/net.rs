@@ -287,9 +287,29 @@ pub fn reachable(listen: SocketAddr) -> SocketAddr {
     }
 }
 
+/// `--advertise`: `http://<host>:<port>` and nothing after it, since paths are added to it. Plain
+/// http, as this host speaks nothing else.
+pub fn advertised(value: &str) -> Option<String> {
+    let url = url::Url::parse(value).ok()?;
+    let plain = url.scheme() == "http" && url.path() == "/" && url.query().is_none() && url.fragment().is_none() && url.username().is_empty() && url.password().is_none();
+    let port = url.port_or_known_default()?;
+    let host = url.host_str().filter(|host| plain && !host.is_empty())?;
+    Some(format!("http://{host}:{port}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_advertised_address_is_a_plain_http_origin() {
+        assert_eq!(advertised("http://rex-addons:32410").as_deref(), Some("http://rex-addons:32410"));
+        assert_eq!(advertised("http://192.168.1.10:32410/").as_deref(), Some("http://192.168.1.10:32410"));
+        assert_eq!(advertised("http://[fd00::1]:32410").as_deref(), Some("http://[fd00::1]:32410"));
+        for bad in ["rex-addons:32410", "https://rex-addons:32410", "http://rex-addons:32410/x", "http://u:p@rex-addons:32410", "http://a:1?b", ""] {
+            assert_eq!(advertised(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn hosts_match_exact_wildcard_and_any() {

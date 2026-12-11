@@ -60,6 +60,13 @@ fn host_is_an_address(request: &Request) -> bool {
     name.parse::<std::net::IpAddr>().is_ok() || name.eq_ignore_ascii_case("localhost")
 }
 
+/// A `Host` that is the advertised one, port included: the name the person gave rex for this host.
+fn host_is_advertised(request: &Request, app: &App) -> bool {
+    let advertised = app.advertise.get().and_then(|url| url.strip_prefix("http://"));
+    let host = request.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str());
+    advertised.zip(host).is_some_and(|(advertised, host)| advertised.eq_ignore_ascii_case(host))
+}
+
 /// A request a web page made (an `<img>`, a fetch): browsers say so in `Origin` or
 /// `Sec-Fetch-Site`, which rex never sends; `none` is a person typing the address.
 fn from_a_page(request: &Request) -> bool {
@@ -108,7 +115,7 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
         return match path.strip_prefix("/bytes/") {
             Some(rest) => bytes(app, request, rest),
             // A subtitle path spends the person's quota at a website, or their translation account.
-            None if !host_is_an_address(&request) || from_a_page(&request) => {
+            None if !(host_is_an_address(&request) || host_is_advertised(&request, app)) || from_a_page(&request) => {
                 let _ = request.respond(error(403, "only rex reads subtitles here, by an address, never a web page"));
             }
             None => subtitles(app, request, &url),
@@ -545,6 +552,22 @@ mod tests {
         // rex on the home network may still read bytes.
         let bytes = status(agent().get(&format!("http://{lan}:{port}/bytes/demo/nothing")).call());
         assert_eq!(bytes.status(), 404);
+    }
+
+    /// rex asks for subtitles at the address it was given: an advertised container name is let in
+    /// there, with its port, and opens nothing else.
+    #[test]
+    fn an_advertised_name_reaches_the_subtitles_and_not_the_api() {
+        let (app, addr) = start("127.0.0.1:0", json!([]), "export default { items() { return []; }, open() {} };");
+        let port = addr.port();
+        let _ = app.advertise.set(format!("http://rex-addons:{port}"));
+        let get = |path: &str, host: &str| status(agent().get(&format!("http://127.0.0.1:{port}{path}")).set("Host", host).call()).status();
+        let named = format!("rex-addons:{port}");
+        assert_ne!(get("/subtitles/demo/search", &named), 403);
+        assert_eq!(get("/subtitles/demo/search", &format!("evil.example:{port}")), 403);
+        assert_eq!(get("/subtitles/demo/search", "rex-addons:1"), 403);
+        assert_eq!(get("/api/status", &named), 403);
+        let _ = std::fs::remove_dir_all(&app.data);
     }
 
     /// The settings page is served at `/` on this device only, framed by nothing, and only it,

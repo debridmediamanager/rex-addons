@@ -36,9 +36,10 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const USAGE: &str = "rex-addons --listen 127.0.0.1:32410 --rex http://127.0.0.1:32400 --data <dir> [--ffprobe <path>] [--bundled <dir>] [--dev <dir>] [--default-repo <url>]...
+const USAGE: &str = "rex-addons --listen 127.0.0.1:32410 --rex http://127.0.0.1:32400 --data <dir> [--advertise <url>] [--ffprobe <path>] [--bundled <dir>] [--dev <dir>] [--default-repo <url>]...
 
   --listen   where the management API and the byte paths rex reads answer (default 127.0.0.1:32410)
+  --advertise  the address rex reads that listener at, such as http://rex-addons:32410, where rex runs in another container (default the --listen address)
   --rex      rex's address (default http://127.0.0.1:32400)
   --data     where installed addons, their settings and storage are kept (default ./rex-addons-data)
   --ffprobe  the ffprobe that checks each item once; without it rex holds every item unshown
@@ -57,6 +58,7 @@ fn main() {
     let mut listen: SocketAddr = "127.0.0.1:32410".parse().unwrap();
     let mut rex = "http://127.0.0.1:32400".to_string();
     let mut data = PathBuf::from("rex-addons-data");
+    let mut advertise = None;
     let (mut ffprobe, mut bundled, mut dev, mut defaults) = (None, None, None, Vec::new());
     let all: Vec<String> = std::env::args().skip(1).collect();
     if all.first().map(String::as_str) == Some("check") {
@@ -87,6 +89,12 @@ fn main() {
                     std::process::exit(2)
                 })
             }
+            "--advertise" => {
+                advertise = Some(net::advertised(&value).unwrap_or_else(|| {
+                    eprintln!("--advertise {value}: give the address rex reaches this host at, such as http://rex-addons:32410");
+                    std::process::exit(2)
+                }))
+            }
             "--rex" => rex = value,
             "--data" => data = value.into(),
             "--ffprobe" => ffprobe = Some(value),
@@ -110,6 +118,9 @@ fn main() {
         std::process::exit(1)
     });
     let app = app::App::new(data, rex, listen, ffprobe, bundled.as_deref());
+    if let Some(advertise) = advertise {
+        let _ = app.advertise.set(advertise);
+    }
     app::log("host", &format!("rex-addons {} on {listen}, rex at {}, {} addons", env!("CARGO_PKG_VERSION"), app.rex, app.addons.lock().unwrap().len()));
     app.start_repos(&defaults);
     if let Some(dev) = dev {

@@ -8,12 +8,13 @@ that).
 ## The command
 
 ```
-rex-addons --listen 127.0.0.1:32410 --rex http://127.0.0.1:32400 --data <dir> [--ffprobe <path>] [--bundled <dir>] [--dev <dir>] [--default-repo <url>]...
+rex-addons --listen 127.0.0.1:32410 --rex http://127.0.0.1:32400 --data <dir> [--advertise <url>] [--ffprobe <path>] [--bundled <dir>] [--dev <dir>] [--default-repo <url>]...
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--listen` | `127.0.0.1:32410` | Where the API and the byte paths answer. This address is also what each addon registers with rex as its byte URL (`0.0.0.0` registers as `127.0.0.1`) |
+| `--listen` | `127.0.0.1:32410` | Where the API and the byte paths answer. This address is also what each addon registers with rex as its byte URL (`0.0.0.0` registers as `127.0.0.1`), unless `--advertise` names another |
+| `--advertise` | the `--listen` address | The address rex reaches this listener at, as `http://<host>:<port>`: what each addon registers with rex. For rex in another container: `--listen 0.0.0.0:32410 --advertise http://rex-addons:32410 --rex http://rex:32400`. The API still answers only this device |
 | `--rex` | `http://127.0.0.1:32400` | rex. rex-addons waits for it: nothing syncs, and nothing counts as failed, until it answers |
 | `--data` | `./rex-addons-data` | `<dir>/addons/<id>/` holds each installed addon: `manifest.json`, `main.js`, `config.json`, `storage.json`, and the host's own `state.json`, `probes.json`, `probe_failures.json`, `index.json`, `held.json`, and `cache/`, the subtitles it found, fetched and translated (`search/` 12 hours and 16 MB, `files/` 7 days and 64 MB, `translations/` 30 days and 64 MB; emptied when its settings change or it is updated). A `<kind>-credentials.json` an older rex-addons kept there for a sign-in kind 0.9 doesn't have is deleted once the addon is updated, on start, or on sign-out. `<dir>/repos/<repo id>/` holds each repository's fetched files, `<dir>/repos.json` the list. `<dir>/removed.json` lists bundled addons the person removed |
 | `--ffprobe` | none | The ffprobe behind addons' `ffprobe()` and the host's own check of a title that arrives without `media_info`. Without it `ffprobe()` fails, those titles reach rex unprobed, and rex holds unprobed titles without showing them |
@@ -297,7 +298,7 @@ that probe.
 What rex asks an addon that `provides` `subtitles` or `translate`
 ([subtitle addons](writing-addons.md#subtitle-addons)), at `http://<listen>/subtitles/<id>/...`. These
 answer this device and private networks only, as the byte paths do, and never a web page: a
-`Host` that is a name rather than an address or `localhost` (DNS rebinding), and a request that
+`Host` that is a name rather than an address, `localhost` or the `--advertise` one (DNS rebinding), and a request that
 carries `Origin` or a `Sec-Fetch-Site` other than `none` (a page's `<img>` or fetch), are `403`,
 as they could spend the person's quota at a website or their translation account. Errors are
 `{"error": "..."}`:

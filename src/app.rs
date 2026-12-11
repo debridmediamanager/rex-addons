@@ -264,6 +264,8 @@ pub struct App {
     pub data: PathBuf,
     pub rex: String,
     pub listen: SocketAddr,
+    /// `--advertise`: the address rex reaches this host at, where it is not `listen`'s own.
+    pub advertise: OnceLock<String>,
     pub prober: Arc<Prober>,
     pub addons: Mutex<BTreeMap<String, Addon>>,
     pub repos: Mutex<Repos>,
@@ -319,6 +321,7 @@ impl App {
             data,
             rex: rex.trim_end_matches('/').to_string(),
             listen,
+            advertise: OnceLock::new(),
             addons: Mutex::default(),
             repos: Mutex::new(repos),
             jobs: Default::default(),
@@ -564,6 +567,13 @@ impl App {
         }
     }
 
+    /// Where rex reaches this host: `--advertise`, or the listen address.
+    fn public_base(&self) -> String {
+        self.advertise.get().cloned().unwrap_or_else(|| format!("http://{}", net::reachable(self.listen)))
+    }
+
+    /// Where this host reads its own byte path, always on this device: an advertised name need
+    /// not resolve here.
     pub fn byte_base(&self, id: &str) -> String {
         format!("http://{}/bytes/{id}", net::reachable(self.listen))
     }
@@ -860,7 +870,7 @@ impl App {
         ctx["full"] = json!(run.full);
         ctx["last_sync"] = json!(last_sync);
         if manifest.artwork {
-            ctx["artwork_url"] = json!(format!("{}/.artwork/", self.byte_base(id)));
+            ctx["artwork_url"] = json!(format!("{}/bytes/{id}/.artwork/", self.public_base()));
         }
         let session = format!("{}-{}", now(), std::process::id());
         let (mut part, mut fresh, mut held, mut removed) = (0, HashMap::new(), BTreeSet::new(), Vec::new());
@@ -961,7 +971,7 @@ impl App {
     /// Registers the addon as rex's source `addon-<id>`, with the libraries its manifest declares
     /// and, for one that finds or translates subtitles, where rex asks it for them.
     fn register(&self, id: &str, manifest: &Manifest, provides: &[String]) -> Result<(), String> {
-        let mut registration = json!({"url": self.byte_base(id)});
+        let mut registration = json!({"url": format!("{}/bytes/{id}", self.public_base())});
         if provides.iter().any(|group| group == "collections") {
             registration["curation"] = json!(true);
         }
@@ -973,7 +983,7 @@ impl App {
         }
         let (search, translate) = (provides.iter().any(|g| g == "subtitles"), provides.iter().any(|g| g == "translate"));
         if search || translate {
-            registration["subtitles"] = json!({"url": format!("http://{}/subtitles/{id}", net::reachable(self.listen)), "search": search, "translate": translate});
+            registration["subtitles"] = json!({"url": format!("{}/subtitles/{id}", self.public_base()), "search": search, "translate": translate});
         }
         let (status, answer) = self.feed_call(id, "PUT", &format!("/rex/sources/{}", source_name(id)), &registration)?;
         if status != 200 {
@@ -2375,6 +2385,26 @@ mod sync_tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         panic!("the sync never ended");
+    }
+
+    /// In a container of its own rex cannot reach loopback here, so rex is given the advertised
+    /// address; the probes this host makes of itself stay on loopback (TrueNAS, 2026-12-11).
+    #[test]
+    fn an_advertised_address_is_what_rex_is_given() {
+        let (rex, _, registered) = stub_rex_registrations();
+        let data = std::env::temp_dir().join(format!("rex-addons-advertise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let app = App::new(data.clone(), rex, "0.0.0.0:9".parse().unwrap(), None, None);
+        app.advertise.set("http://rex-addons:9".into()).unwrap();
+        let source = "export default { items() { return []; }, open() {} };";
+        let manifest = json!({"id": "adv", "name": "Adv", "version": "1.0.0"});
+        app.install(&manifest, source, None).unwrap();
+        app.register("adv", &Manifest::parse(&manifest).unwrap(), &["items".into(), "subtitles".into()]).unwrap();
+        let first = registered.lock().unwrap()[0].clone();
+        assert_eq!(first["url"], "http://rex-addons:9/bytes/adv");
+        assert_eq!(first["subtitles"]["url"], "http://rex-addons:9/subtitles/adv");
+        assert_eq!(app.byte_base("adv"), "http://127.0.0.1:9/bytes/adv");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

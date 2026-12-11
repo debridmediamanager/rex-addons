@@ -158,7 +158,7 @@ services:
     volumes:
       - ./rex:/config
   rex-addons:
-    image: ghcr.io/debridmediamanager/rex-addons:0.12.2
+    image: ghcr.io/debridmediamanager/rex-addons:0.12.3
     restart: unless-stopped
     network_mode: host
     volumes:
@@ -171,6 +171,11 @@ first start. The settings page and the API answer only this machine: open
 `http://127.0.0.1:32410/` on the Docker host itself, or through an SSH tunnel
 (`ssh -L 32410:127.0.0.1:32410 <host>`). With rex on another port, give both flags:
 `command: ["--listen", "127.0.0.1:32410", "--rex", "http://127.0.0.1:32500"]`.
+
+With rex in a container of its own on the same Docker network, rather than both on the host's,
+tell rex where to find rex-addons (both names are the containers'):
+`command: ["--listen", "0.0.0.0:32410", "--advertise", "http://rex-addons:32410", "--rex", "http://rex:32400"]`.
+The settings page then answers only inside the rex-addons container.
 
 ## Good to know
 

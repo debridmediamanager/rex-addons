@@ -48,6 +48,7 @@ const USAGE: &str = "rex-addons --listen 127.0.0.1:32410 --rex http://127.0.0.1:
   --device-name   accepted and ignored: older hosts named this device by it for a sign-in kind 0.9 removed
 
   REX_ADDONS_TOKEN  when set, every /api/ request must carry Authorization: Bearer <it>
+  REX_FEED_TOKEN    rex's own REX_FEED_TOKEN, where rex was started with one
 
 rex-addons check <addon folder> [--config '<json>'] [--open <item id>] [--ffprobe <path>] [--data <dir>]
   tries an addon once, without rex: rex-addons check --help says more";

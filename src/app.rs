@@ -292,6 +292,15 @@ pub fn source_name(id: &str) -> String {
     format!("addon-{id}")
 }
 
+/// A call to rex's source API, with the feed token a rex started with one wants.
+pub(crate) fn rex_request(agent: &ureq::Agent, method: &str, url: &str, token: &str) -> ureq::Request {
+    let request = agent.request(method, url).set("Content-Type", "application/json");
+    match token.trim() {
+        "" => request,
+        token => request.set("Authorization", &format!("Bearer {token}")),
+    }
+}
+
 impl App {
     pub fn new(data: PathBuf, rex: String, listen: SocketAddr, ffprobe: Option<String>, bundled: Option<&Path>) -> Arc<App> {
         if let Err(e) = std::fs::create_dir_all(data.join("addons")) {
@@ -519,7 +528,8 @@ impl App {
 
     fn rex_call(&self, method: &str, path: &str, body: Option<&Json>) -> Result<(u16, Json), String> {
         let agent = net::plain_agent(Duration::from_secs(600));
-        let request = agent.request(method, &format!("{}{path}", self.rex)).set("Content-Type", "application/json");
+        let token = std::env::var("REX_FEED_TOKEN").unwrap_or_default();
+        let request = rex_request(&agent, method, &format!("{}{path}", self.rex), &token);
         let sent = match body {
             Some(body) => request.send_string(&body.to_string()),
             None => request.call(),
@@ -2190,6 +2200,14 @@ fn save_bookkeeping(app: &App, addon: &Addon) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rex_is_sent_its_feed_token_when_there_is_one() {
+        let agent = ureq::agent();
+        let sent = |token| rex_request(&agent, "PUT", "http://rex/rex/sources/addon-x", token).header("Authorization").map(str::to_string);
+        assert_eq!(sent(" s3cret\n").as_deref(), Some("Bearer s3cret"));
+        assert_eq!((sent(""), sent("  ")), (None, None));
+    }
 
     fn manifest(host: &str) -> Manifest {
         Manifest::parse(&json!({"id": "a", "name": "A", "version": "1", "host": host})).unwrap()

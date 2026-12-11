@@ -158,7 +158,7 @@ services:
     volumes:
       - ./rex:/config
   rex-addons:
-    image: ghcr.io/debridmediamanager/rex-addons:0.12.1
+    image: ghcr.io/debridmediamanager/rex-addons:0.12.2
     restart: unless-stopped
     network_mode: host
     volumes:

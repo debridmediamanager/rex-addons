@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,6 +109,113 @@ def helper(stack, movies, shows):
     return compose
 
 
+def sidecars(movies, titles):
+    # Generate a real Matroska with embedded Spanish. Distinct English and
+    # German caption widths let us check which text made it into the pixels.
+    film = movies / "Night.mkv"
+    neighbor = movies / "Nightfall.mkv"
+    embedded = movies.parent / "embedded.srt"
+    en = movies / "Night.en.sdh.srt"
+    de = movies / "Night.de.forced.srt"
+    other = movies / "Nightfall.fr.srt"
+
+    def write(path, text):
+        path.write_text(f"1\n00:00:00,000 --> 00:00:11,900\n{text}\n\n", encoding="utf-8")
+
+    write(embedded, "Hola")
+    write(en, "Welcome home everyone")
+    de.write_text("1\n00:00:05,000 --> 00:00:11,900\nJa\n\n", encoding="utf-8")
+    write(other, "Salut")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=24:d=12",
+                    "-f", "lavfi", "-i", "sine=d=12", "-i", embedded, "-map", "0", "-map", "1",
+                    "-map", "2", "-metadata:s:s:0", "language=spa", "-c:s", "srt", "-c:v", "libx264",
+                    "-threads", "2", "-preset", "ultrafast", "-g", "24", "-c:a", "aac", film], check=True)
+    shutil.copyfile(film, neighbor)
+
+    ass = movies / "Nightfall.ja.ass"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", other, "-c:s", "ass", ass], check=True)
+    (movies / "Nightfall.nl.vtt").write_text("WEBVTT\n\n", encoding="utf-8")
+
+    def sync():
+        request(API + "/sync", method="POST")
+        assert synced()["items"] == 5
+
+    sync()
+    keys = {m["title"]: m["ratingKey"] for m in titles("Local Movies")}
+
+    def part(title="Night"):
+        return plex("/library/metadata/" + keys[title])["Metadata"][0]["Media"][0]["Part"][0]
+
+    def tracks(title="Night"):
+        return {s.get("languageCode"): s for s in part(title)["Stream"] if s["streamType"] == 3}
+
+    initial = tracks()
+    assert set(initial) == {"spa", "eng", "deu"}, initial
+    assert "key" not in initial["spa"] and initial["deu"]["forced"] and initial["eng"]["hearingImpaired"]
+    for track, path in [(initial["deu"], de), (initial["eng"], en)]:
+        assert request(REX + track["key"], PLEX).strip() == path.read_bytes().strip()
+    neighbor_tracks = tracks("Nightfall")
+    assert set(neighbor_tracks) == {"spa", "fra", "jpn"}, neighbor_tracks
+    assert neighbor_tracks["jpn"]["codec"] == "ass"
+    assert b"Salut" in request(REX + neighbor_tracks["jpn"]["key"], PLEX)
+    movie_id = part()["id"]
+
+    def choose(lang):
+        request(REX + f"/library/parts/{movie_id}?subtitleStreamID={initial[lang]['id']}&allParts=1", PLEX, "PUT")
+        assert tracks()[lang]["selected"]
+
+    def play(lang, offset):
+        choose(lang)
+        session = secrets.token_hex(10)
+        base = REX + "/video/:/transcode/universal/"
+        query = urllib.parse.urlencode({"path": "/library/metadata/" + keys["Night"], "session": session,
+            "mediaIndex": 0, "partIndex": 0, "protocol": "hls", "directPlay": 0, "directStream": 0,
+            "subtitles": "burn", "offset": offset, "X-Plex-Product": "Plex Web",
+            "X-Plex-Platform": "Chrome", "X-Plex-Client-Identifier": "local-files-test"})
+        request(base + "decision?" + query, PLEX)
+        try:
+            request(base + "start.m3u8?" + query, PLEX)
+            folder = base + f"session/{session}/base/"
+            playlist = request(folder + "index.m3u8", PLEX).decode()
+            segments = [line for line in playlist.splitlines() if line and not line.startswith("#")]
+            durations = [float(line.split(":")[1].split(",")[0]) for line in playlist.splitlines()
+                         if line.startswith("#EXTINF:")]
+            index = next(i for i in range(len(segments)) if sum(durations[:i]) >= offset)
+            assert (index > 0) == (offset > 0)
+            data = request(folder + "header", PLEX) if "#EXT-X-MAP" in playlist else b""
+            data += request(folder + segments[index], PLEX)
+            gray = subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", "pipe:0", "-ss", "0.5",
+                                   "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"],
+                                  input=data, stdout=subprocess.PIPE, check=True).stdout
+            assert len(gray) == 640 * 360
+            return sum(c > 150 for c in gray)
+        finally:
+            request(base + "stop?session=" + session, PLEX)
+
+    assert play("deu", 0) == 0
+    assert play("eng", 0) > 2 * play("deu", 6) > 0
+    choose("eng")
+    changed = movies / "Night.it.forced.srt"
+    de.rename(changed)
+    sync()
+    assert set(tracks()) == {"spa", "eng", "ita"} and tracks()["ita"]["forced"]
+    assert tracks()["eng"]["selected"] and tracks()["eng"]["id"] == initial["eng"]["id"]
+    changed.unlink()
+    sync()
+    assert set(tracks()) == {"spa", "eng"} and tracks()["eng"]["selected"]
+    assert tracks()["eng"]["id"] == initial["eng"]["id"] and part()["id"] == movie_id
+    assert tracks("Nightfall") == neighbor_tracks
+    assert play("eng", 6) > 0
+    write(en, "Welcome home everybody")
+    sync()
+    assert b"everybody" in request(REX + tracks()["eng"]["key"], PLEX)
+    en.unlink()
+    sync()
+    assert set(tracks()) == {"spa"} and tracks("Nightfall") == neighbor_tracks
+    print("PASS embedded and external tracks, ASS, SRT, forced, SDH, switch, HLS seek, rename, edit, remove and preferences")
+
+
+
 def run(work, stack):
     movies = work / "movies"
     shows = work / "shows"
@@ -140,7 +248,7 @@ def run(work, stack):
     assert film.exists()
     start(stack, os.environ["REX_BIN"], "--port", REX.split(":")[-1], "--catalog", work / "rex.db",
           "--no-state", "--gdm", "off", "--token", PLEX["X-Plex-Token"],
-          REX_DIRECT_URL="off", REX_PLEXTV_URL="http://127.0.0.1:9", REX_TRANSCODER="off",
+          REX_DIRECT_URL="off", REX_PLEXTV_URL="http://127.0.0.1:9", REX_TRANSCODER=shutil.which("ffmpeg"),
           REX_ARTWORK_ANALYSIS="off")
     wait(lambda: request(REX + "/identity"))
     start(stack, os.environ["REX_ADDONS_BIN"], "--listen", HOST.split("//")[1], "--rex", REX,
@@ -199,6 +307,7 @@ def run(work, stack):
     assert [e["index"] for e in leaves if not e.get("deletedAt")] == [3]
     assert film.exists()
     print("PASS disconnected drive keeps catalog, recovery, additions and removals")
+    sidecars(movies, titles)
 
 
 if __name__ == "__main__":

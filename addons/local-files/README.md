@@ -14,7 +14,7 @@ They can run on the same machine.
 
 ## Connect the addon
 
-1. Use rex-addons 0.12 or later with ffprobe enabled. The Docker image includes ffprobe.
+1. Use rex-addons 0.12 or later with ffprobe enabled. External subtitles need 0.15 or later. The Docker image includes ffprobe.
 2. [Add or refresh this repository](../../README.md#add-a-repository-install-an-addon) and install **Local Files**.
 3. Open **Local Files → Settings**. In **Local Files server**, enter the helper address
    including its port, for example `http://192.168.1.20:32411`.
@@ -47,6 +47,7 @@ The desktop [settings page](http://127.0.0.1:32410/) edits installed addons. If 
 
 Use `-movies` for films, `-shows` for numbered episodes or `-folder` for a mix.
 For example, `Example/Season 02/S02E03 - The Visit.mp4` appears as episode 3 of season 2.
+Helper 1.1 adds [external subtitles](../../local-files/README.md#external-subtitles). Put `Night.en.srt` beside `Night.mkv` and choose **Sync now**.
 See [folder flags, title matching and artwork](../../local-files/README.md#organize-your-files).
 
 ## Changes and failures

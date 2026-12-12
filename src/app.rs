@@ -1145,7 +1145,7 @@ impl App {
             let refused: HashSet<&str> = answer["rejected"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str()).collect();
             let taken: Vec<&Map<String, Json>> = chunk.iter().filter(|i| !refused.contains(i["id"].as_str().unwrap_or_default())).collect();
             let ids: HashSet<String> = taken.iter().map(|i| id_of(i)).collect();
-            let paths: HashSet<String> = taken.iter().map(|i| path_of(i)).collect();
+            let paths: HashSet<String> = taken.iter().flat_map(|i| std::iter::once(path_of(i)).chain(sidecars(i).map(str::to_owned))).collect();
             let mut addons = self.addons.lock().unwrap();
             let addon = addons.get_mut(id).ok_or("removed")?;
             addon.paths.retain(|path, item| !ids.contains(item) || path == item || paths.contains(path));
@@ -1889,9 +1889,28 @@ fn path_of(item: &Map<String, Json>) -> String {
     item["path"].as_str().unwrap_or_default().to_string()
 }
 
-/// What `/bytes` reads items by: each one's path, and its id.
+// An addon can register another byte path only under its own item's id.
+// A sidecar is never an item or a playlist and does not increase title counts.
+fn valid_sidecar(id: &str, path: &str) -> bool {
+    let safe = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    let Some((parent, file)) = path.strip_prefix(".subtitles/").and_then(|p| p.split_once('/')) else { return false };
+    parent == id && safe(parent) && file.split_once('.').is_some_and(|(key, ext)| safe(key) && matches!(ext, "srt" | "ass" | "ssa"))
+}
+
+fn sidecars(item: &Map<String, Json>) -> impl Iterator<Item = &str> {
+    item.get("subtitles").and_then(Json::as_array).into_iter().flatten().filter_map(|s| s["path"].as_str())
+}
+
+/// What `/bytes` reads items by: each one's path, id and registered subtitle files.
 fn index_of(items: &[Map<String, Json>]) -> HashMap<String, String> {
-    items.iter().flat_map(|i| [(path_of(i), id_of(i)), (id_of(i), id_of(i))]).collect()
+    let mut index = HashMap::new();
+    for item in items {
+        let id = id_of(item);
+        index.insert(path_of(item), id.clone());
+        index.insert(id.clone(), id.clone());
+        index.extend(sidecars(item).map(|p| (p.to_string(), id.clone())));
+    }
+    index
 }
 
 /// Whether an item carries its probe: one without is held by rex.
@@ -2023,6 +2042,9 @@ pub fn page_of(returned: Json, manifest: &Manifest, full: bool, seen: &mut Seen,
                 (Some(item_id), Some(path)) if item_id.is_empty() || path.starts_with('/') || path.split('/').any(|s| s.is_empty() || s == "." || s == "..") => {
                     Some(format!("items(): {item_id:?} has the path {path:?}, which is not relative; left out"))
                 }
+                (Some(item_id), Some(path)) if item_id.starts_with(".subtitles/") || path.starts_with(".subtitles/") => {
+                    Some(format!("items(): {item_id:?} uses a reserved subtitle path; left out"))
+                }
                 (Some(item_id), Some(path)) if !seen.ids.insert(item_id.to_string()) || !seen.paths.insert(path.to_string()) => {
                     Some(format!("items(): {item_id} repeats an id or a path; left out"))
                 }
@@ -2036,14 +2058,25 @@ pub fn page_of(returned: Json, manifest: &Manifest, full: bool, seen: &mut Seen,
         };
         match (why, entry) {
             (Some(why), _) => left_out.push(why),
-            (None, Json::Object(item)) => {
+            (None, Json::Object(mut item)) => {
                 let item_id = item["id"].as_str().unwrap_or_default().to_string();
                 // A deleted title comes back only when this answer both holds it and asks for it.
                 if deleted.contains(&item_id) {
                     if !restore.contains(&item_id) {
                         continue;
                     }
-                    restored.push(item_id);
+                    restored.push(item_id.clone());
+                }
+                if let Some(Json::Array(files)) = item.get_mut("subtitles") {
+                    files.retain(|file| {
+                        if let Some(path) = file["path"].as_str().filter(|p| valid_sidecar(&item_id, p)) {
+                            seen.kept += path.len() + item_id.len();
+                            true
+                        } else {
+                            left_out.push(format!("items(): {item_id} has an invalid subtitle path; subtitle left out"));
+                            false
+                        }
+                    });
                 }
                 kept.push(item)
             }
@@ -2289,6 +2322,26 @@ mod tests {
             "items(): an entry is not an object; left out",
         ]);
         assert!(page_of(json!("a"), &manifest("0.8"), true, &mut Seen::default(), &deleted).is_err());
+    }
+
+    #[test]
+    fn sidecar_paths_belong_to_one_item() {
+        let items = json!([
+            {"id":"a", "path":"a.mp4", "subtitles":[
+                {"path":".subtitles/a/en.srt"}, {"path":".subtitles/b/other.srt"},
+                {"path":".subtitles/a/../sub.srt"}, {"path":".subtitles/a/bad.vtt"}, {"path":"b.mp4"}
+            ]},
+            {"id":"b", "path":".subtitles/a/en.srt"},
+            {"id":".subtitles/a/en.srt", "path":"c.mp4"}
+        ]);
+        let mut seen = Seen::default();
+        let page = page_of(items, &manifest("0.8"), true, &mut seen, &BTreeSet::new()).unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0]["subtitles"], json!([{"path":".subtitles/a/en.srt"}]));
+        let index = index_of(&page.items);
+        assert_eq!(index.len(), 3);
+        assert_eq!(index[".subtitles/a/en.srt"], "a");
+        assert!(seen.kept >= "aa.mp4.subtitles/a/en.srt".len());
     }
 
     /// The object shape, paging and changes only need "host": "0.8"; each shape's rules, and the
@@ -3211,10 +3264,14 @@ mod sync_tests {
     fn changes_only_upsert_and_remove() {
         let (url, rex) = fake_rex();
         let (app, data) = planned("changes", &url);
-        plan(&app, json!({"full": [{"items": titles(0..10)}]}));
+        let mut original = titles(0..10);
+        original[1]["subtitles"] = json!([{"path":".subtitles/t1/old.srt"}]);
+        original[2]["subtitles"] = json!([{"path":".subtitles/t2/de.srt"}]);
+        plan(&app, json!({"full": [{"items": original}]}));
         synced(&app);
+        assert!(app.addons.lock().unwrap()["plan"].paths.contains_key(".subtitles/t1/old.srt"));
         assert_eq!(calls(&app)[0]["full"], true);
-        let moved = json!({"id": "t1", "path": "films/moved/t1.mp4", "media_info": {"format": {"format_name": "matroska,webm"}, "streams": [{}]}});
+        let moved = json!({"id": "t1", "path": "films/moved/t1.mp4", "subtitles": [{"path":".subtitles/t1/new.ass"}], "media_info": {"format": {"format_name": "matroska,webm"}, "streams": [{}]}});
         let unprobed = json!({"id": "new", "path": "films/new.mp4"});
         plan(&app, json!({"full": [{"items": titles(0..10)}], "delta": [{"partial": true, "items": [moved], "removed": ["t2"]}, {"partial": true, "items": [unprobed], "removed": ["t3"]}]}));
         let status = synced(&app);
@@ -3224,6 +3281,9 @@ mod sync_tests {
         let ids: Vec<String> = rex.lock().unwrap().items.keys().cloned().collect();
         assert_eq!(ids, ["new", "t0", "t1", "t4", "t5", "t6", "t7", "t8", "t9"]);
         let paths = app.addons.lock().unwrap()["plan"].paths.clone();
+        assert_eq!(paths[".subtitles/t1/new.ass"], "t1");
+        assert!(!paths.contains_key(".subtitles/t1/old.srt"));
+        assert!(!paths.contains_key(".subtitles/t2/de.srt"));
         assert_eq!((paths.get("films/moved/t1.mkv"), paths.get("films/t1.mkv"), paths.get("films/t2.mkv")), (Some(&"t1".to_string()), None, None));
 
         // Restarted, it knows the same, from disk, and a partial sync goes on from there.

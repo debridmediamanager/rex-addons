@@ -67,6 +67,7 @@ repository's list. rex-addons 0.1 doesn't know the field.
 | `0.11` | `collections()` ([collections addons](#collections-addons)), `extra_for` extras and the manifest's `trash` | Installing refuses it: `this addon needs rex-addons 0.11 or newer`. The manifest's `trash` alone is not checked: an older rex-addons ignores it |
 | `0.12` | A `collections()` answer of `{collections, warnings, sync_again_in}` | An older rex-addons fails the sync: `collections() must return a list of collections` |
 | `0.14` | [Poster editors](#poster-editors) | Older hosts cannot load an editor-only addon |
+| `0.15` | [External subtitles](#external-subtitles) | Earlier hosts cannot open a subtitle beside a video |
 
 A setting's `help` needs no `host`: an older rex-addons doesn't show it.
 
@@ -135,6 +136,20 @@ An entry that can't be a title is left out, with a `WARN` in the log and in the 
 `warnings`, and the rest still sync: one that isn't an object, has no `id` or `path` or an empty
 `id`, repeats another's `id` or `path`, or has a `path` that starts with `/` or holds an empty,
 `.` or `..` part (`a//b.mp4`, `../b.mp4`).
+
+### External subtitles
+
+With `"host": "0.15"`, list a title’s subtitle files alongside its other fields.
+For a title with `id: "film1"`, for example, return
+`subtitles: [{path: ".subtitles/film1/caption4.srt", language: "en", hearing_impaired: true, size: 1579}]`.
+Use ASCII letters, digits, underscores or hyphens for the title ID and file key.
+The extension must be `srt`, `ass` or `ssa`. Each file can hold up to 4 MiB of text.
+The host reserves the `.subtitles/` prefix and only opens exact registered paths.
+
+Handle the full path in `open(id, ctx)` and return a link for that file.
+Use a new key when the text changes. A stable path preserves the track ID across syncs.
+Supply a language code, `forced` and `hearing_impaired` as appropriate.
+Omitting the field leaves the tracks in rex. Send `[]` to remove them.
 
 ### Why a sync runs
 

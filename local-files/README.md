@@ -1,6 +1,6 @@
 # Local Files helper
 
-The helper serves videos and artwork from your computer or NAS. It needs only read
+The helper serves videos, subtitles and artwork from your computer or NAS. It needs only read
 access to the folders you choose. The [Local Files addon](../addons/local-files/README.md)
 connects to it and sends your movies and episodes to rex.
 
@@ -67,7 +67,24 @@ Repeat any folder flag for separate disks. Pick non-overlapping folders.
 - Season zero is for specials. For `S01E02E03` and `S01E02-E03`, rex lists the file on the first episode.
 - Add an IMDb or TMDB ID like `{tmdb-45745}` to a movie filename or its parent folder. For TV, use the **show’s** ID on its folder or before the episode number. Without IDs, the addon uses local names and numbers. Use **Fix Match** in Plex to identify the title. The addon sends no filenames to a search service.
 - Put `poster.jpg` in a movie or show folder. A video can have its own picture, like `Sintel (2010)-poster.jpg` beside `Sintel (2010).mp4`, or an episode’s `-thumb.jpg`. JPEG, PNG and WebP work. Plex metadata takes precedence when a title is matched.
-- The helper walks subfolders, skips dotfiles, hidden dot directories, symbolic links and empty files, and serves indexed video and associated artwork by ID. Embedded subtitles travel with the video. External subtitle files are currently ignored.
+- The helper walks subfolders, skips dotfiles, hidden dot directories, symbolic links and empty files, and serves indexed videos and associated artwork and subtitles by ID.
+
+### External subtitles
+
+Use helper 1.1 and Local Files addon 1.1 with rex-addons 0.15 or later. Check the helper with `--version`. If the latest ZIP is still 1.0, use Compose or build from source. Helper 1.0 continues to serve video with embedded tracks.
+
+Put a nonempty SRT, ASS or SSA file up to 4 MiB beside its video. Copy the full video name including any year and quality, replacing the extension. Keep the same capitalization. After a scan, open the player’s subtitle menu to choose a track.
+
+| Beside `Night.1080p.mkv` | Track |
+|---|---|
+| `Night.1080p.srt` | Unlabelled |
+| `Night.1080p.en.sdh.srt` | English SDH |
+| `Night.1080p.de.forced.ass` | German forced |
+| `Night.1080p.hi.srt` | Hindi |
+
+Use a two- or three-letter language code before optional `.forced` and `.sdh` flags. After a language, `.hi` also marks hearing-impaired captions. If filenames overlap, the longest matching video name wins. Two videos with the same stem in one folder share the matching files. WebVTT is outside the feed’s sidecar formats.
+
+After renaming, editing or removing a subtitle, choose **Sync now**. Removing the last one clears that video’s external files. Embedded tracks stay available.
 
 ## Changes and failures
 
@@ -87,4 +104,4 @@ To test the Compose build with a non-root Docker account, set `REX_BIN` and `REX
 
 From this directory use Python 3 and Go 1.27.4. Run `python3 package.py dist` with a new output directory. The six unsigned ZIPs include the helper, license and install guide. The same source and toolchain produce the same `SHA256SUMS`.
 
-The Local Files packages workflow tests the helper on Linux, macOS and Windows. A manual run builds and compares the archives twice. A tag such as `local-files/v1.0.0` must match the helper version in `main.go` and also stages a draft. Verify the downloaded binaries on each supported operating system before publishing. Report emulation and cross-builds separately.
+The Local Files packages workflow tests the helper on Linux, macOS and Windows. A manual run builds and compares the archives twice. A tag such as `local-files/v1.1.0` must match the helper version in `main.go` and also stages a draft. Verify the downloaded binaries on each supported operating system before publishing. Report emulation and cross-builds separately.

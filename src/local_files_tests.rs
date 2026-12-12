@@ -22,6 +22,8 @@ fn local_videos_are_placed_by_the_addon() {
                 ["folder", "A.Show.1x02-03.Next.mp4"],
                 ["movies", "Blade Runner 2049 (2017).mkv"],
             ].map(([mode,path], i) => ({mode, path, id: String(i).repeat(64)}));
+            files[0].subtitles = [{id:"f".repeat(64), format:"srt", size:80, language:"en", forced:true, path:"ignored"}];
+            files[1].subtitles = [];
             return {ok:true, json:()=>({files, next:"abc.200"})};
         };
         "#,
@@ -37,12 +39,22 @@ fn local_videos_are_placed_by_the_addon() {
         prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())),
         calls: None,
     };
-    let config = json!({"config":{"server":"nas:32411/", "token":"example"}, "cursor":"abc.100"});
+    let mut config = json!({"config":{"server":"nas:32411/", "token":"example"}, "cursor":"abc.100"});
+    config["host"] = json!("0.14.0");
+    let old = sandbox::call(&env, "items", &[config.clone()], sandbox::ITEMS).unwrap();
+    assert!(old["items"][0].get("subtitles").is_none());
+    config["host"] = json!("0.15.0");
     let page = sandbox::call(&env, "items", &[config], sandbox::ITEMS).unwrap();
     assert_eq!(page["next"], "abc.200");
     assert_eq!(page["warnings"].as_array().unwrap().len(), 1);
     let items = page["items"].as_array().unwrap();
     assert_eq!(items.len(), 6);
+    let path = format!(".subtitles/{}/{}.srt", "0".repeat(64), "f".repeat(64));
+    assert_eq!(items[0]["subtitles"], json!([{"path":path, "language":"en", "size":80, "forced":true}]));
+    assert_eq!(items[1]["subtitles"], json!([]));
+    assert!(items[2].get("subtitles").is_none());
+    let opened = sandbox::call(&env, "open", &[json!(path), json!({"config":{"server":"nas:32411", "token":"abc"}})], sandbox::ITEMS).unwrap();
+    assert_eq!(opened["url"], format!("http://nas:32411/v1/file/{}", "f".repeat(64)));
     assert_eq!(items[0]["ids"]["imdb"], "tt0062622");
     assert_eq!(
         items[0]["display"],

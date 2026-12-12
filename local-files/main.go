@@ -1,4 +1,4 @@
-// Command local-files serves only the videos and associated artwork in the
+// Command local-files serves only the videos, subtitles and artwork in the
 // configured folders. No URL component is ever interpreted as a file name.
 package main
 
@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0"
+const version = "1.1.0"
 const pageSize = 100
 
 type file struct {
@@ -34,11 +34,12 @@ type file struct {
 }
 
 type video struct {
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Mode   string `json:"mode"`
-	Thumb  string `json:"thumb,omitempty"`
-	Poster string `json:"poster,omitempty"`
+	Subtitles []subtitle `json:"subtitles"`
+	ID        string     `json:"id"`
+	Path      string     `json:"path"`
+	Mode      string     `json:"mode"`
+	Thumb     string     `json:"thumb,omitempty"`
+	Poster    string     `json:"poster,omitempty"`
 }
 
 type catalog struct {
@@ -71,7 +72,8 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 	}
 	defer root.Close()
 	images := map[string]file{}
-	var videos []file
+	var videos, captions []file
+	tracks := map[string][]subtitle{}
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -90,7 +92,7 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 		}
 		ext := strings.ToLower(path.Ext(name))
 		switch ext {
-		case ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".wmv", ".flv", ".3gp", ".ogv", ".jpg", ".jpeg", ".png", ".webp":
+		case ".srt", ".ass", ".ssa", ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".wmv", ".flv", ".3gp", ".ogv", ".jpg", ".jpeg", ".png", ".webp":
 		default:
 			return nil
 		}
@@ -103,10 +105,15 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 		}
 		f := file{dir, name, info}
 		switch ext {
+		case ".srt", ".ass", ".ssa":
+			if info.Size() <= 4<<20 {
+				captions = append(captions, f)
+			}
 		case ".jpg", ".jpeg", ".png", ".webp":
 			images[strings.ToLower(name)] = f
 		default:
 			videos = append(videos, f)
+			tracks[stemOf(name)] = []subtitle{}
 		}
 		return nil
 	})
@@ -126,13 +133,19 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 		}
 		return ""
 	}
+	for _, f := range captions {
+		if stem, s := matchSubtitle(f.name, tracks); stem != "" {
+			s.ID, s.Size = c.add(f), f.info.Size()
+			tracks[stem] = append(tracks[stem], s)
+		}
+	}
 	for _, v := range videos {
-		stem := strings.TrimSuffix(v.name, path.Ext(v.name))
+		stem := stemOf(v.name)
 		parent := path.Dir(v.name)
 		// Prefer art beside the file. TV posters can live above a season folder.
 		poster := image(path.Join(parent, "poster"), path.Join(path.Dir(parent), "poster"))
 		c.videos = append(c.videos, video{
-			ID: c.add(v), Path: v.name, Mode: mode,
+			ID: c.add(v), Path: v.name, Mode: mode, Subtitles: tracks[stem],
 			Thumb: image(stem+"-thumb", stem+"-poster", stem), Poster: poster,
 		})
 	}

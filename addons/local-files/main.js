@@ -25,6 +25,18 @@ function ids(text) {
   return Object.keys(found).length ? found : undefined;
 }
 
+function subtitles(file) {
+  // A 1.0 helper omits the field. Only a complete listing may clear tracks.
+  if (file.subtitles == null) return;
+  return file.subtitles.map(({ id, format, language, forced, hearing_impaired, size }) => {
+    if (!KEY.test(id) || !["srt", "ass", "ssa"].includes(format)) {
+      throw new Error("Local Files returned an invalid subtitle");
+    }
+    return { path: ".subtitles/" + file.id + "/" + id + "." + format,
+      language, forced, hearing_impaired, size };
+  });
+}
+
 function describe(file, artwork, warnings) {
   if (!KEY.test(file.id) || typeof file.path !== "string" || !["movies", "shows", "folder"].includes(file.mode)) {
     throw new Error("Local Files returned an invalid file");
@@ -49,7 +61,7 @@ function describe(file, artwork, warnings) {
     const year = [...label.matchAll(/[ (\[]((?:19|20)\d{2})(?=[)\]\s]|$)/g)].pop();
     const title = (year ? label.slice(0, year.index).trim() : label) || stem;
     return {
-      id, path: "local-movies/" + id + "/" + filename, release: id,
+      id, path: "local-movies/" + id + "/" + filename, release: id, subtitles: subtitles(file),
       name: title, kind: "movie", ids: ids((folders.pop() ?? "") + " " + stem),
       display: { title, date: year?.[1], thumb: thumb ?? poster },
     };
@@ -67,7 +79,7 @@ function describe(file, artwork, warnings) {
   }
   const title = clean(stem.slice(episode.index + episode[0].length)) || "Episode " + number;
   return {
-    id, path: "local-shows/" + id + "/" + filename, release: id,
+    id, path: "local-shows/" + id + "/" + filename, release: id, subtitles: subtitles(file),
     name: show, kind: "episode", ids: ids(folder + " " + prefix),
     season, episode: number, episode_end: last > number ? last : undefined,
     display: { title, thumb, show: { title: show, poster } },
@@ -75,7 +87,7 @@ function describe(file, artwork, warnings) {
 }
 
 export default {
-  async items({ config, cursor, artwork_url }) {
+  async items({ config, cursor, artwork_url, host }) {
     const { url, headers } = connection(config, cursor ? "list?cursor=" + encodeURIComponent(cursor) : "list");
     const response = await fetch(url, { headers });
     if (response.status === 401) throw new Error("Check the Local Files access token");
@@ -84,11 +96,21 @@ export default {
     const page = await response.json();
     if (!Array.isArray(page.files) || typeof page.next !== "string") throw new Error("Invalid Local Files listing");
     const warnings = [];
-    const items = page.files.map(file => describe(file, artwork_url, warnings)).filter(Boolean);
+    const [major, minor] = (host ?? "").split(".").map(Number);
+    const supportsTracks = major > 0 || minor >= 15;
+    if (!supportsTracks && !cursor && page.files.some(file => file.subtitles?.length)) {
+      warnings.push("Update rex-addons to 0.15 or later for external subtitles.");
+    }
+    const items = page.files.map(file => {
+      if (!supportsTracks) delete file.subtitles;
+      return describe(file, artwork_url, warnings);
+    }).filter(Boolean);
     return { items, warnings, next: page.next || null };
   },
 
   open(id, { config }) {
+    const sidecar = /^\.subtitles\/[a-f0-9]{64}\/([a-f0-9]{64})\.(?:srt|ass|ssa)$/.exec(id);
+    if (sidecar) return connection(config, "file/" + sidecar[1]);
     if (!KEY.test(id)) throw new Error("Invalid Local Files id");
     return connection(config, "file/" + id);
   },

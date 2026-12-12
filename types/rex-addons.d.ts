@@ -1,4 +1,4 @@
-// What an addon's main.js can use inside rex-addons 0.14, for your editor: autocomplete and, with
+// What an addon's main.js can use inside rex-addons 0.15, for your editor: autocomplete and, with
 // `// @ts-check` at the top of main.js, a warning where code uses something that isn't there.
 // Plain JavaScript (ES2022) plus the globals below, and nothing else: no DOM, no Node, no timers.
 // The guide: https://github.com/debridmediamanager/rex-addons/blob/main/docs/writing-addons.md
@@ -353,7 +353,7 @@ interface Display {
 }
 
 interface Subtitle {
-  /** Where its text is, under the addon's own paths. Its extension is its format: `srt`, `ass`, `ssa`, `smi`, `txt`, `psb` or `idx`. */
+  /** Host 0.15 passes `.subtitles/<item-id>/<key>.srt` to open(). Also accepts ass and ssa. */
   path: string;
   /** ISO 639-1 (`en`) or 639-2 (`eng`). */
   language?: string;
@@ -361,9 +361,6 @@ interface Subtitle {
   hearing_impaired?: boolean;
   /** Bytes. */
   size?: number;
-  /** With an `.idx`: the VobSub's `.sub`. */
-  sub?: string;
-  sub_size?: number;
 }
 
 interface Channel {

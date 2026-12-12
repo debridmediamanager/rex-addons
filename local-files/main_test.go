@@ -183,3 +183,74 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("version output: %q, %v", out, err)
 	}
 }
+
+func TestSidecars(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"A.mkv", "A.en.mp4", "A.en.fr.SDH.SRT", "A.de.forced.ass", "A.hi.ssa",
+		"A.srt", "A.en.srt", "A2.en.srt", "A2.mp4", "B.avi", "A.en.de.hi.srt",
+		"elsewhere/A.en.srt", "A..srt", "A.cut-long.srt", "A.vtt", "A.es.srt", "A.en.fr.en.srt",
+	} {
+		put(t, dir, name)
+	}
+	if err := os.Truncate(filepath.Join(dir, "A.es.srt"), (4<<20)+1); err != nil {
+		t.Fatal(err)
+	}
+	l := &library{roots: map[string]string{dir: "movies"}, token: "test"}
+	var listing struct {
+		Files []struct {
+			Path      string
+			Subtitles []struct {
+				ID, Language, Format string
+				Size                 int
+				Forced               bool
+				HI                   bool `json:"hearing_impaired"`
+			}
+		}
+	}
+	read := func() {
+		w := request(t, l, "GET", "/v1/list", l.token, "", 200)
+		listing.Files = nil
+		if err := json.Unmarshal(w.Body.Bytes(), &listing); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	want := map[string]int{"A.mkv": 3, "A.en.mp4": 3, "A2.mp4": 1, "B.avi": 0}
+	var old string
+	for _, v := range listing.Files {
+		if v.Subtitles == nil || len(v.Subtitles) != want[v.Path] {
+			t.Fatalf("%s: %+v", v.Path, v.Subtitles)
+		}
+		for _, sub := range v.Subtitles {
+			key := "/v1/file/" + sub.ID
+			request(t, l, "GET", key, "", "", 401)
+			request(t, l, "DELETE", key, l.token, "", 405)
+			w := request(t, l, "GET", key, l.token, "bytes=3-5", 206)
+			if w.Body.String() != "345" || sub.Size != 10 {
+				t.Fatal(sub)
+			}
+			name := l.current.Load().files[sub.ID].name
+			if sub.Forced != (name == "A.de.forced.ass") || sub.HI != (name == "A.en.fr.SDH.SRT" || name == "A.en.de.hi.srt") {
+				t.Fatal(name, sub)
+			}
+			if name == "A.de.forced.ass" {
+				if sub.Language != "de" || sub.Format != "ass" || v.Path != "A.mkv" {
+					t.Fatal(sub)
+				}
+				old = key
+			}
+			if name == "A.hi.ssa" && sub.Language != "hi" {
+				t.Fatal(sub)
+			}
+		}
+	}
+	if len(listing.Files) != 4 || len(l.current.Load().files) != 11 || old == "" {
+		t.Fatal("wrong allowlist")
+	}
+	if err := os.Remove(filepath.Join(dir, "A.de.forced.ass")); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	request(t, l, "GET", old, l.token, "", 404)
+}

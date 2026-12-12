@@ -2,7 +2,7 @@
   "$schema": "../../types/manifest.schema.json",
   "id": "local-files",
   "name": "Local Files",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Play movies and TV episodes from your computer or NAS. Run the read-only local-files helper from github.com/debridmediamanager/rex-addons on the computer with the videos.",
   "host": "0.12",
   "hosts": [],

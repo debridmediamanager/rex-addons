@@ -288,13 +288,29 @@ fn bytes(app: &Arc<App>, request: Request, rest: &str) {
         return;
     };
     let decoded: Vec<String> = encoded.split('/').map(|s| percent_encoding::percent_decode_str(s).decode_utf8_lossy().into_owned()).collect();
+    let path = decoded.join("/");
+    let sidecar = path.starts_with(".subtitles/");
+    if sidecar {
+        if !matches!(request.method(), Method::Get | Method::Head) {
+            let _ = request.respond(error(405, "GET or HEAD"));
+            return;
+        }
+        if !(host_is_an_address(&request) || host_is_advertised(&request, app)) || from_a_page(&request) {
+            let _ = request.respond(error(403, "only rex reads addon subtitles here"));
+            return;
+        }
+    }
     let item = {
         let addons = app.addons.lock().unwrap();
         let addon = addons.get(id).filter(|a| a.enabled);
-        let find = |path: &[String]| addon.and_then(|a| Some((a.paths.get(&path.join("/"))?.clone(), a.manifest.reach(&a.config))));
-        // An item's own path, or a playlist under it.
-        find(&decoded).map(|(item, hosts)| (item, hosts, None))
-            .or_else(|| find(&decoded[..decoded.len() - 1]).filter(|_| decoded.len() > 1).map(|(item, hosts)| (item, hosts, decoded.last().cloned())))
+        let find = |key: &str| addon.and_then(|a| Some((a.paths.get(key)?.clone(), a.manifest.reach(&a.config))));
+        // Sidecars use the exact indexed path as their open() and cache key.
+        if sidecar {
+            find(&path).map(|(_, hosts)| (path, hosts, None))
+        } else {
+            find(&path).map(|(item, hosts)| (item, hosts, None))
+                .or_else(|| find(&decoded[..decoded.len() - 1].join("/")).filter(|_| decoded.len() > 1).map(|(item, hosts)| (item, hosts, decoded.last().cloned())))
+        }
     };
     let Some((item, hosts, child)) = item else {
         if let Some(key) = encoded.strip_prefix(".artwork/") {
@@ -663,6 +679,24 @@ mod tests {
         let (_, open) = start("127.0.0.1:0", json!([]), "export default { items() { return []; }, open() {} };");
         assert_eq!(status(agent().get(&format!("http://{open}/api/status")).call()).status(), 200);
         assert_eq!(status(agent().get(&format!("http://{open}/api/status")).set("Host", "evil.example").call()).status(), 403);
+    }
+
+    #[test]
+    fn sidecar_reads_are_scoped_and_never_delete_the_video() {
+        let (app, addr) = start("127.0.0.1:0", json!(["cdn.example.com"]),
+            "export default { items() { return []; }, open(id) { return { url: 'https://cdn.example.com/' + id }; } };");
+        let path = ".subtitles/a/en.srt";
+        app.addons.lock().unwrap().get_mut("demo").unwrap().paths.insert(path.into(), "a".into());
+        let base = format!("http://{addr}/bytes/demo");
+        let url = format!("{base}/{path}");
+        let response = status(agent().get(&url).call());
+        assert_eq!(response.header("location"), Some("https://cdn.example.com/.subtitles/a/en.srt"));
+        assert_eq!(status(agent().head(&url).call()).status(), 302);
+        assert_eq!(status(agent().delete(&url).call()).status(), 405);
+        assert_eq!(status(agent().get(&url).set("Origin", "http://example.org").call()).status(), 403);
+        assert_eq!(status(agent().get(&format!("{url}/child")).call()).status(), 404);
+        assert_eq!(status(agent().get(&format!("{base}/.subtitles/b/en.srt")).call()).status(), 404);
+        assert_eq!(status(agent().get(&format!("{base}/films/a%20film.mp4")).call()).header("location"), Some("https://cdn.example.com/a"));
     }
 
     #[test]

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +165,21 @@ func TestTokenFile(t *testing.T) {
 		if (err == nil) != tc.valid || tc.valid && got != token {
 			t.Fatal("incorrect token validation")
 		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	// This is the command a fresh download can run before supplying any
+	// password, folders or private network configuration.
+	if os.Getenv("REX_PRINT_VERSION_TEST") == "1" {
+		os.Args = []string{"rex-local-files", "--version"}
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestVersion$")
+	cmd.Env = append(os.Environ(), "REX_PRINT_VERSION_TEST=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.HasPrefix(string(out), "rex-local-files "+version+"\n") {
+		t.Fatalf("version output: %q, %v", out, err)
 	}
 }

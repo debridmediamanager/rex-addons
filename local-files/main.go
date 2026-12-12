@@ -25,6 +25,7 @@ import (
 	"time"
 )
 
+const version = "1.0.0"
 const pageSize = 100
 
 type file struct {
@@ -263,6 +264,7 @@ func readToken() (string, error) {
 
 func main() {
 	l := &library{roots: map[string]string{}}
+	showVersion := flag.Bool("version", false, "print the helper version and exit")
 	addr := flag.String("listen", "", "LAN or Tailscale IPv4 address and port, e.g. 192.168.1.20:32411")
 	flag.BoolVar(&l.allowEmpty, "allow-empty", false, "accept empty media folders during a scan")
 	for mode, description := range map[string]string{"folder": "mixed videos", "movies": "movies only", "shows": "numbered TV episodes only"} {
@@ -282,6 +284,10 @@ func main() {
 		})
 	}
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("rex-local-files", version)
+		return
+	}
 	if len(l.roots) == 0 || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)

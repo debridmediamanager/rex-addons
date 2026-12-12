@@ -6,6 +6,10 @@ connects to it and sends your movies and episodes to rex.
 
 ## Start the helper
 
+### Desktop and NAS packages
+
+[Releases](https://github.com/debridmediamanager/rex-addons/releases) lists published Local Files packages. Choose the ZIP for your operating system and CPU. Check its SHA-256 digest before extracting it. The [installation guide](INSTALL.md) covers Windows, macOS, Linux, password files and upgrades. If your platform has no published package, use Compose or build from source.
+
 ### Docker Compose on Linux
 
 Use this option on a Linux NAS or computer running Docker Engine with the Docker Compose plugin. Run rex-addons on the same host, either directly or with host networking. The helper has its own internal bridge. It publishes no port on the LAN. For a separate addon host, use the native helper below.
@@ -78,3 +82,9 @@ If any root is missing, unreadable or has no videos, the scan fails and the last
 Run `go test -race ./...` here and `cargo test --locked` in the parent directory with its community submodule initialized. For playback, set `REX_BIN`, `REX_ADDONS_BIN` and `LOCAL_FILES_BIN` to the three executable paths and `LOCAL_FILES_IP` to the test host’s private IPv4 address. Run `python3 ../tests/e2e-local-files.py` with FFmpeg and ffprobe on PATH. The test starts isolated processes on ports 32171–32173, creates disposable videos and reads them through rex.
 
 To test the Compose build with a non-root Docker account, set `REX_BIN` and `REX_ADDONS_BIN` and run `python3 ../tests/e2e-local-files.py --compose`. This uses the private bridge defined in `compose.yaml` and temporary media folders. Leave its subnet free for the test.
+
+## Build release packages
+
+From this directory use Python 3 and Go 1.27.4. Run `python3 package.py dist` with a new output directory. The six unsigned ZIPs include the helper, license and install guide. The same source and toolchain produce the same `SHA256SUMS`.
+
+The Local Files packages workflow tests the helper on Linux, macOS and Windows. A manual run builds and compares the archives twice. A tag such as `local-files/v1.0.0` must match the helper version in `main.go` and also stages a draft. Verify the downloaded binaries on each supported operating system before publishing. Report emulation and cross-builds separately.

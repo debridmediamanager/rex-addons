@@ -127,6 +127,16 @@ def run(stack, root):
     assert b'The Coast' in requests[0][1] and b'ship' in requests[0][1]
     api('generate', reference=encode(original), **args)
     assert requests[1][0].endswith('img2img')
+    restyle = dict(args, restyle=True, reference=encode(original))
+    assert not api('generate', **restyle)['cached']
+    assert requests[2][0].endswith('img2img')
+    edit = json.loads(requests[2][1])
+    assert edit['init_images'] == [encode(original)]
+    assert 'composition' in edit['prompt'] and 'ink' in edit['prompt']
+    assert 0 < edit['denoising_strength'] < json.loads(requests[1][1])['denoising_strength']
+    assert api('generate', **restyle)['cached']
+    api('generate', 400, restyle=True, **args)
+    assert len(requests) == 3
     assert call(path + '/poster', plex) == original
     apply = dict(id='101', expected=item['revision'], base=encode(generated), image=encode(edited),
                  layout={'lettering': True, 'skip': [], 'extra': ['IMAX'], 'bottom': False})

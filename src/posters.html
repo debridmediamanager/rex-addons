@@ -164,6 +164,17 @@
         border-top: 1px solid var(--line);
         margin: 18px 0;
       }
+      #sourceInfo {
+        margin-bottom: 12px;
+      }
+      #sourceHint {
+        flex: 1;
+        min-width: 130px;
+      }
+      #referenceThumb {
+        object-fit: cover;
+        border-radius: 4px;
+      }
       #badges {
         display: flex;
         flex-wrap: wrap;
@@ -268,13 +279,108 @@
         <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp" />
         <hr />
         <h2>AI illustration</h2>
+        <select id="source" aria-label="Starting point">
+          <option value="new">Create from description</option>
+          <option value="original">Restyle original poster</option>
+          <option value="base">Use preview or upload as reference</option>
+        </select>
+        <div id="sourceInfo" class="row" hidden>
+          <img id="referenceThumb" width="48" height="72" alt="Reference poster" />
+          <small id="sourceHint"></small>
+        </div>
         <select id="style" aria-label="Style">
-          <option value="cinematic, dramatic lighting, rich color grading">Cinematic</option>
-          <option value="minimalist, iconic geometric shapes, two-tone palette">Minimalist</option>
-          <option value="hand-painted gouache, expressive brushwork">Illustrated</option>
-          <option value="retro 1980s VHS cover, airbrushed neon">Retro VHS</option>
-          <option value="Japanese theatrical print, bold ink and paper textures">Japanese print</option>
-          <option value="">Custom</option>
+          <optgroup label="Animation">
+            <option value="Japanese anime film, crisp ink contours, cel shadows, luminous painted skies">
+              Anime
+            </option>
+            <option
+              value="classic Disney fairy-tale animation, expressive hand-drawn characters, flowing lines, soft watercolor backgrounds"
+            >
+              Classic Disney
+            </option>
+            <option
+              value="modern Disney 3D animation, expressive sculpted characters, rich fabrics, warm rim lighting"
+            >
+              Disney 3D
+            </option>
+            <option value="1990s anime OVA, sharp ink lines, dramatic backlight, analog cel grain">
+              90s anime
+            </option>
+            <option
+              value="handmade stop-motion clay figures, fingerprint textures, miniature sets and practical lighting"
+            >
+              Claymation
+            </option>
+            <option
+              value="layered paper cutout animation, crisp silhouettes, tactile paper fibers and real cast shadows"
+            >
+              Paper cutout
+            </option>
+          </optgroup>
+          <optgroup label="Print &amp; illustration">
+            <option value="vintage superhero comic cover, bold black inks, Ben-Day dots, limited primary colors">
+              Comic book
+            </option>
+            <option
+              value="black and white manga splash page, flowing brush ink, fine screentones, dynamic speed lines"
+            >
+              Manga
+            </option>
+            <option
+              value="Art Deco lithograph, fan shapes, metallic gold on deep emerald, clean geometric silhouettes"
+            >
+              Art Deco
+            </option>
+            <option value="Art Nouveau illustration, sinuous botanical borders, muted jewel tones and gold leaf">
+              Art Nouveau
+            </option>
+            <option
+              value="stained glass window, rich translucent jewel colors divided by black lead lines, shafts of sunlight"
+            >
+              Stained glass
+            </option>
+            <option value="bold linocut, carved hatching, rough black ink, vermilion and cream paper">
+              Linocut
+            </option>
+            <option value="delicate watercolor and pen, loose pigment blooms and warm textured paper">
+              Watercolor
+            </option>
+          </optgroup>
+          <optgroup label="Cinema &amp; retro">
+            <option
+              value="1940s film noir, high contrast silver gelatin photograph, deep chiaroscuro and hard slatted shadows"
+            >
+              Film noir
+            </option>
+            <option
+              value="neon cyberpunk concept art, rainy night reflections, electric cyan and magenta edge lighting"
+            >
+              Cyberpunk
+            </option>
+            <option
+              value="16-bit pixel art, hand-placed square pixels, limited arcade palette, deliberate dithering"
+            >
+              Pixel art
+            </option>
+            <option
+              value="1970s space opera paperback, airbrushed star fields, iridescent light and sweeping painted forms"
+            >
+              Retro sci-fi
+            </option>
+            <option
+              value="gothic horror oil painting, candlelit faces, velvet shadows, crimson accents, misty chiaroscuro"
+            >
+              Gothic horror
+            </option>
+          </optgroup>
+          <optgroup label="Essentials">
+            <option selected value="cinematic, dramatic lighting, rich color grading">Cinematic</option>
+            <option value="minimalist, iconic geometric shapes, two-tone palette">Minimalist</option>
+            <option value="hand-painted gouache, expressive brushwork">Illustrated</option>
+            <option value="retro 1980s VHS cover, airbrushed neon">Retro VHS</option>
+            <option value="Japanese theatrical print, bold ink and paper textures">Japanese print</option>
+          </optgroup>
+          <option value="">Custom prompt</option>
         </select>
         <textarea
           id="prompt"
@@ -283,7 +389,7 @@
           placeholder="Palette, composition or custom style…"
           aria-label="Art direction"
         ></textarea>
-        <label><input id="reference" type="checkbox" /> Use base artwork as a reference</label>
+
         <p class="hint" id="privacy"></p>
         <div class="row" style="margin-top: 12px">
           <button id="generate">Generate</button><button id="another">New variation</button>
@@ -411,9 +517,6 @@
         el('token').hidden = true;
         provider = data.ai;
         el('provider').textContent = provider || 'Manual artwork';
-        el('privacy').textContent = provider
-          ? 'Sends title, synopsis, genre and optional reference to ' + provider + '. Generation may incur charges.'
-          : 'Set REX_POSTERS_SD_URL or REX_POSTERS_OPENAI_KEY on the host to generate artwork.';
         options(el('section'), data.items);
         if (!data.items.length) throw Error('No movie or show libraries found.');
         el('workspace').hidden = el('batch').hidden = false;
@@ -467,11 +570,14 @@
         el('scope').textContent =
           matches.length + ' titles across all matching pages. The search box narrows this set.';
       }
+      function imageUrl(data) {
+        const type = data.startsWith('/9j') ? 'jpeg' : data.startsWith('UklG') ? 'webp' : 'png';
+        return 'data:image/' + type + ';base64,' + data;
+      }
       async function bitmap(data) {
         if (!data) return null;
         const img = new Image();
-        const type = data.startsWith('/9j') ? 'jpeg' : data.startsWith('UklG') ? 'webp' : 'png';
-        img.src = 'data:image/' + type + ';base64,' + data;
+        img.src = imageUrl(data);
         await img.decode();
         return img;
       }
@@ -634,14 +740,47 @@
             .value.split(',')
             .map((s) => s.trim())
             .filter(Boolean),
-          reference: el('reference').checked,
+          source: el('source').value,
           style: [el('style').value, el('prompt').value.trim()].filter(Boolean).join(', '),
         };
       }
+      function sourceInfo() {
+        const mode = el('source').value;
+        const original = mode === 'original';
+        const data = original ? info?.original : base;
+        const inputs = original
+          ? 'the original poster and style'
+          : mode === 'base' && data
+            ? 'the reference, title details and style'
+            : 'title details and style';
+        el('privacy').textContent = provider
+          ? 'Sends ' + inputs + ' to ' + provider + '. Generation may incur charges.'
+          : 'Set REX_POSTERS_SD_URL or REX_POSTERS_OPENAI_KEY on the host to generate artwork.';
+        el('sourceInfo').hidden = !info || mode === 'new';
+        const thumb = el('referenceThumb');
+        thumb.hidden = !data;
+        if (data && mode !== 'new') thumb.src = imageUrl(data);
+        else thumb.removeAttribute('src');
+        el('sourceHint').textContent = original
+          ? data
+            ? 'Every variation starts from this original. The AI redraws it in your chosen style.'
+            : 'No original poster. Choose Create from description or use an upload.'
+          : data
+            ? 'The next variation uses this image, without editor badges.'
+            : 'No reference available. The AI will use the description.';
+      }
+      el('source').onchange = sourceInfo;
+      el('style').onchange = () => {
+        el('prompt').placeholder = el('style').value
+          ? 'Add optional details…'
+          : 'Describe your style, e.g. a midnight blue woodcut with gold ink…';
+        if (!el('style').value) el('prompt').focus();
+      };
       function draw() {
         comparing = false;
         el('compare').textContent = 'Show current';
         paint(ctx, artwork, info, settings());
+        sourceInfo();
       }
       async function use(data) {
         if (!data) throw Error('No artwork available. Upload or generate an image first.');
@@ -649,15 +788,18 @@
         base = data;
         draw();
       }
+      function generationRequest(id, opts, item, preview, variant = 0) {
+        if (!opts.style) throw Error('Enter a custom prompt or choose a preset.');
+        const restyle = opts.source === 'original';
+        if (restyle && !item?.original)
+          throw Error('No original poster. Choose Create from description or use an upload.');
+        const reference = restyle ? item.original : opts.source === 'base' ? preview || null : null;
+        return { id, style: opts.style, variant, reference, restyle };
+      }
       async function generate(variant) {
-        const opts = settings();
+        const request = generationRequest(selected.id, settings(), info, base, variant);
         say('Generating artwork…');
-        const result = await api('generate', {
-          id: selected.id,
-          style: opts.style,
-          variant,
-          reference: opts.reference ? base || null : null,
-        });
+        const result = await api('generate', request);
         el('lettering').checked = true;
         await use(result.image);
         say(result.cached ? 'Loaded cached artwork.' : 'New preview ready. Apply to save it to rex.');
@@ -676,6 +818,8 @@
           limit = Number(el('limit').value),
           opts = settings();
         const ai = mode === 'missing' || mode === 'all';
+        if (mode === 'missing') opts.source = 'new';
+        const restyling = mode === 'all' && opts.source === 'original';
         if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !rows.length)
           throw Error('Choose titles and a limit between 1 and 100.');
         if (ai && (!provider || !opts.style)) throw Error('Choose a style and configure an AI provider first.');
@@ -688,6 +832,11 @@
               ' for up to ' +
               ceiling +
               ' titles? ' +
+              (restyling
+                ? 'Each title sends its own original. Titles without one are skipped. '
+                : mode === 'missing'
+                  ? 'Creates artwork from descriptions only. '
+                  : '') +
               (ai ? 'This sends data to ' + provider + ' and can incur charges. ' : '') +
               'Changes are visible to everyone.' +
               schedule,
@@ -713,6 +862,7 @@
             const data = await api('item', { id: m.id });
             if (
               data.protected ||
+              (restyling && !data.original) ||
               (mode === 'refresh' && !data.managed) ||
               (mode === 'missing' && data.current) ||
               (!ai && !data.base)
@@ -723,13 +873,7 @@
             let clean = data.base;
             if (ai) {
               attempted++;
-              clean = (
-                await api('generate', {
-                  id: m.id,
-                  style: opts.style,
-                  reference: opts.reference ? data.base || null : null,
-                })
-              ).image;
+              clean = (await api('generate', generationRequest(m.id, opts, data, data.base))).image;
             }
             const layout =
               mode === 'refresh' && data.layout ? { ...data.layout, skip: new Set(data.layout.skip) } : opts;

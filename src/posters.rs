@@ -425,17 +425,32 @@ fn generate(root: &Path, m: &J, b: &J) -> Result<J> {
     } else {
         Some(decode(&b["reference"])?)
     };
+    let restyle = b["restyle"] == true;
+    if restyle && reference.is_none() {
+        return Err((400, "Restyling needs a reference poster".into()));
+    }
     let genres = rows(&m["Genre"])
         .iter()
         .map(|g| strval(&g["tag"]))
         .collect::<Vec<_>>()
         .join(", ");
-    let prompt = format!(
-        "Vertical 2:3 poster illustration, {style}. {} {} {}. No text or logos. Leave lower quarter open. {genres}. {}",
-        strval(&m["parentTitle"]), strval(&m["title"]),
-        m["year"].as_u64().map(|y|y.to_string()).unwrap_or_default(),
-        strval(&m["summary"]).chars().take(900).collect::<String>()
-    );
+    // Put the style and composition first for providers with short text encoders.
+    // The edit instructions also separate restyles from the ordinary reference cache.
+    let prompt = if restyle {
+        format!(
+            "Restyle the supplied poster as {style}. Keep its composition, subjects, faces, poses, \
+             costumes, framing and setting recognizable. Remove lettering, credits, badges and logos. \
+             Portrait 2:3. Leave space below for the title."
+        )
+    } else {
+        format!(
+            "Vertical 2:3 poster illustration, {style}. {} {} {}. No text or logos. Leave lower quarter open. {genres}. {}",
+            strval(&m["parentTitle"]),
+            strval(&m["title"]),
+            m["year"].as_u64().map(|y| y.to_string()).unwrap_or_default(),
+            strval(&m["summary"]).chars().take(900).collect::<String>()
+        )
+    };
     let variant = b["variant"].as_u64().unwrap_or(0);
     let key = hash(json!([name, model, prompt, variant, reference.as_ref().map(hash)]).to_string());
     let file = root.join(format!("{key}.image"));
@@ -458,7 +473,7 @@ fn generate(root: &Path, m: &J, b: &J) -> Result<J> {
             json!({"prompt":prompt,"width":640,"height":960,"steps":25,"batch_size":1});
         let action = if reference.is_some() {
             payload["init_images"] = json!([b["reference"]]);
-            payload["denoising_strength"] = json!(0.72);
+            payload["denoising_strength"] = json!(if restyle { 0.53 } else { 0.72 });
             "img2img"
         } else {
             "txt2img"

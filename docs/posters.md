@@ -2,7 +2,7 @@
 
 Use the local rex-addons settings page to change the poster everyone sees in Plex.
 It works across sources, including titles already in the library. You need the
-rex-addons **host** at version 0.13.0 or later. Refreshing an addon repository
+rex-addons **host** at version 0.13.1 or later for original poster restyling. Refreshing an addon repository
 alone won't update the host.
 
 ## Enable the editor
@@ -35,10 +35,33 @@ from your shell under the `rex-addons` service. Keep the provider line you use o
 | Local Stable Diffusion | Set `REX_POSTERS_SD_URL` to the root of your AUTOMATIC1111-compatible server, such as `http://127.0.0.1:7860`. It must accept `/sdapi/v1/txt2img` and, for references, `/sdapi/v1/img2img`. This takes precedence when both providers are set. |
 | OpenAI | Set `REX_POSTERS_OPENAI_KEY` to your own API key. `REX_POSTERS_MODEL` defaults to `gpt-image-1`. Use a model that supports portrait 1024 × 1536 generation and edits with base64 image responses. [Image API guide](https://developers.openai.com/api/docs/guides/image-generation) |
 
-Generation sends the provider your style, the title and available year, genre and
-synopsis. **Use base artwork as a reference** also sends the underlying image,
-including any upload you selected. Generation can incur charges, even for
-previews. Uploads and badges work with both provider variables unset.
+**Create from description** is the default. It sends the provider your style, the
+title and available year, genre and synopsis. **Use preview or upload as reference**
+also sends the current clean image. **Restyle original poster** sends the original
+image and your style instructions. Generation can incur charges, even for previews.
+Uploads and badges work with both provider variables unset.
+
+## Restyle an original poster
+
+1. Select the title and choose **Restyle original poster** under **AI illustration**.
+   Check the thumbnail. It shows the image that will go to your provider.
+2. Select **Anime**, **Classic Disney**, **Disney 3D** or another preset. Add
+   optional directions, or choose **Custom prompt** to write the whole style yourself.
+   Try “A moonlit paper theatre with layers of midnight blue paper, gold foil stars
+   and warm light spilling through the windows.”
+3. Click **Generate**. The prompt asks the model to keep the subjects, poses and
+   composition recognizable. Results vary by model. The editor adds the title and
+   badges separately.
+4. Use **New variation** for another take from the same original. **Apply poster**
+   saves the chosen result. Future restyles keep starting from the original saved
+   before the first edit, even after applying a variation.
+
+For a variation of your last preview instead, choose **Use preview or upload as
+reference**. If the title has no original, use that option with an upload or
+create artwork from the description.
+
+The 23 presets include hand-drawn and 3D animation, manga, claymation, stained
+glass, linocut, film noir, cyberpunk, pixel art and retro sci-fi.
 
 ## Edit one poster
 
@@ -69,8 +92,11 @@ across all pages. Open **Apply a style to this selection** and choose an action.
 - **Refresh badges** reuses each managed poster's clean base and saved layout.
   It reads current metadata without asking the AI provider again.
 - **Add badges** uses existing artwork with the current layout.
-- **Generate missing artwork** only fills empty poster slots.
+- **Generate missing artwork** only fills empty poster slots, using descriptions.
 - **Generate a matching set** uses one style for every eligible title.
+  In **Restyle original poster** mode each title uses its own original and titles
+  without one are skipped. The preview reference option uses each title’s saved
+  base, never a single preview shared across the collection.
 
 Review the count and limit before confirming. Batches skip manual picks and
 uploads, and stop on error. The limit defaults to five and allows up to 100
@@ -93,7 +119,7 @@ management bearer token. Only this machine can use them.
 |---|---|
 | `browse` | `{}` lists libraries and the configured AI provider. Pass a string `section` ID with optional `collections: true`, or a `collection` or `show` ID. Pass `next` back as `start` until null. |
 | `item` | A string `id` returns the metadata, base64 `current`, `base`, `original`, saved `layout`, protection state and `revision`. |
-| `generate` | `id`, `style`, optional numeric `variant` and base64 `reference`. Returns a base64 `image` and `cached`. Leaves rex unchanged. |
+| `generate` | `id`, `style`, optional numeric `variant` and base64 `reference`. Set `restyle: true` with a reference to preserve composition. Returns a base64 `image` and `cached`. Leaves rex unchanged. |
 | `apply` | `id`, `expected` revision, base64 clean `base` and finished `image`, optional `layout`. Only send `replace: true` after confirming a protected replacement. |
 | `restore` | `id` and `expected` revision of a managed poster. A stale revision returns HTTP 409. |
 

@@ -18,6 +18,7 @@ Select an addon name to browse its files or **Setup** to read its guide.
 | --- | --- | --- |
 | <a name="internet-archives-settings"></a><a name="shows"></a>[Internet Archive](addons/internet-archive/) | Public domain films, plus movies and shows you pick on archive.org | [Setup](addons/internet-archive/README.md) |
 | [Local Files](addons/local-files/) | Movies and TV episodes from folders on your computer or NAS | [Setup](addons/local-files/README.md) |
+| [zurg 1.x](addons/zurg/) | Real-Debrid movies and TV episodes from a zurg 1.x server | [Setup](addons/zurg/README.md) |
 
 **Internet Archive** comes with the Android apps and Docker image. **Local Files** needs a
 read-only helper on the computer with your videos.

@@ -23,6 +23,8 @@ COPY --from=build /src/target/release/rex-addons /usr/local/bin/rex-addons
 # Only auto-install the addon that works without configuration. Local Files
 # is installed from the official repository when the user has a server.
 COPY addons/internet-archive /opt/rex-addons/addons/internet-archive
+# Compose can select this bundle explicitly without installing unrelated addons.
+COPY addons/zurg /opt/rex-addons/zurg-only/zurg
 COPY LICENSE /opt/rex-addons/LICENSE
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 

@@ -1,0 +1,20 @@
+{
+  "$schema": "../../types/manifest.schema.json",
+  "id": "zurg",
+  "name": "zurg 1.x",
+  "version": "1.0.0",
+  "description": "Movies and episodes from a zurg 1.x HTTP library. Use the built-in feed instead when running zurg 2.x.",
+  "host": "0.12",
+  "hosts": [],
+  "directories": [
+    {"name": "zurg-movies", "movies": "zurg Movies"},
+    {"name": "zurg-shows", "shows": "zurg TV Shows"}
+  ],
+  "config": [
+    {"key": "server", "type": "host", "label": "zurg server", "required": true, "help": "Use the origin, for example http://192.168.1.20:9999. Loopback addresses are blocked."},
+    {"key": "folders", "type": "list", "label": "zurg folders", "default": ["__all__"], "help": "One top-level folder per line. Use __all__ for all torrents or choose folders such as movies and shows."},
+    {"key": "username", "type": "text", "label": "WebDAV username"},
+    {"key": "password", "type": "secret", "label": "WebDAV password", "help": "Use your zurg login if configured. Never enter a Real-Debrid API token here."}
+  ],
+  "refresh_minutes": 10
+}

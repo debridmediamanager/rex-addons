@@ -34,6 +34,8 @@ mod subtitles;
 mod translations;
 #[cfg(test)]
 mod youtube_tests;
+#[cfg(test)]
+mod zurg_tests;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

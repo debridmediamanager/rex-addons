@@ -1,6 +1,8 @@
-# Local Files
+# Local Files helper
 
-Play videos from a computer or NAS in **Local Movies** and **Local TV Shows** in Plex. The helper runs on the machine with the files. The [addon](../addons/local-files) runs in rex-addons and tells rex about the movies and episodes. The two can run on the same machine.
+The helper serves videos and artwork from your computer or NAS. It needs only read
+access to the folders you choose. The [Local Files addon](../addons/local-files/README.md)
+connects to it and sends your movies and episodes to rex.
 
 ## Start the helper
 
@@ -23,19 +25,8 @@ Leave it running. The helper prints its address and video count. It needs read a
 
 ## Connect the addon
 
-1. Use rex-addons 0.12 or newer with ffprobe enabled. The Docker image includes ffprobe.
-2. Add or refresh `https://github.com/debridmediamanager/rex-addons` in the app and install **Local Files**. On a computer with the default rex-addons address, you can install it with the commands below.
-3. Open **Local Files → Settings**. Enter the helper address, including the port, and paste the password into **Access token**. Choose **Save**.
-4. Open **Local Movies** or **Local TV Shows** in Plex. The first sync probes each video. Check **Sync now** after adding a file or wait five minutes.
-
-```sh
-curl -fsS -X POST http://127.0.0.1:32410/api/repos \
-  -d '{"url":"https://github.com/debridmediamanager/rex-addons"}'
-curl -fsS -X POST http://127.0.0.1:32410/api/addons \
-  -d '{"repo":"github-com-debridmediamanager-rex-addons","addon":"local-files"}'
-```
-
-The desktop [settings page](http://127.0.0.1:32410/) edits installed addons. If the host requires an API token, [authenticate both requests](../docs/api.md). That token belongs to rex-addons and is separate from the Local Files password.
+Continue with [Local Files setup](../addons/local-files/README.md#connect-the-addon).
+Keep this helper running while you use the addon.
 
 ## Organize your files
 

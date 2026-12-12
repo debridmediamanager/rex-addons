@@ -5,6 +5,8 @@ It works across sources, including titles already in the library. You need the
 rex-addons **host** at version 0.13.1 or later for original poster restyling. Refreshing an addon repository
 alone won't update the host.
 
+[Compare poster styles in Plex](#poster-styles-in-plex) or [restyle your first poster](#restyle-an-original-poster).
+
 ## Enable the editor
 
 1. Set two environment variables on the rex-addons process. Give `REX_ADDONS_TOKEN`
@@ -47,8 +49,7 @@ Uploads and badges work with both provider variables unset.
    Check the thumbnail. It shows the image that will go to your provider.
 2. Select **Anime**, **Classic Disney**, **Disney 3D** or another preset. Add
    optional directions, or choose **Custom prompt** to write the whole style yourself.
-   Try “A moonlit paper theatre with layers of midnight blue paper, gold foil stars
-   and warm light spilling through the windows.”
+   Try the [paper theatre prompt](#poster-styles-in-plex) below.
 3. Click **Generate**. The prompt asks the model to keep the subjects, poses and
    composition recognizable. Results vary by model. The editor adds the title and
    badges separately.
@@ -62,6 +63,42 @@ create artwork from the description.
 
 The 23 presets include hand-drawn and 3D animation, manga, claymation, stained
 glass, linocut, film noir, cyberpunk, pixel art and retro sci-fi.
+
+## Poster styles in Plex
+
+These Plex Web screenshots show the same movie before and after three edits.
+Each starts from the original *Sintel* poster. Only the Anime version has the
+**1080p** and **ENG** badges enabled. Click a screenshot to see it full size.
+
+| Original | Anime |
+|---|---|
+| [![Original Sintel poster on the Plex movie page](images/posters/original.webp)](images/posters/original.webp) | [![Anime poster with 1080p and ENG badges in Plex](images/posters/anime.webp)](images/posters/anime.webp) |
+| **Classic Disney** | **Custom prompt · Paper theatre** |
+| [![Classic Disney preset with watercolor mountains in Plex](images/posters/classic-disney.webp)](images/posters/classic-disney.webp) | [![Layered blue paper and gold stars on the Sintel poster in Plex](images/posters/paper-theatre.webp)](images/posters/paper-theatre.webp) |
+
+For the last poster, choose **Restyle original poster** and **Custom prompt**, then enter
+
+> a moonlit paper theatre with layers of midnight blue paper, gold foil stars and warm light spilling through the windows
+
+<details>
+<summary>How we made these examples</summary>
+
+We used OpenAI image generation to restyle the [original poster](https://durian.blender.org/news/movie-poster/)
+with the editor’s prompts. A local test provider returned each pre-generated image
+to rex-addons 0.13.1. We applied each one in the editor and captured the result
+in Plex Web 4.162.1 connected to rex 0.7.0. Your provider may draw it differently.
+
+The **Anime** preset uses “Japanese anime film, crisp ink contours, cel shadows,
+luminous painted skies”. **Classic Disney** uses “classic Disney fairy-tale
+animation, expressive hand-drawn characters, flowing lines, soft watercolor
+backgrounds”. The editor inserts the preset or custom prompt in place of `{style}`.
+
+> Restyle the supplied poster as {style}. Keep its composition, subjects, faces, poses, costumes, framing and setting recognizable. Remove lettering, credits, badges and logos. Portrait 2:3. Leave space below for the title.
+
+</details>
+
+*Sintel* artwork © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/)
+([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). The three restyles are AI adaptations.
 
 ## Edit one poster
 
@@ -83,6 +120,11 @@ the poster while you were editing, load it again. **Saved base** starts over
 from the clean image. **Restore original** puts the previous image bytes back
 as an upload or clears a previously empty slot. It does not roll back metadata
 or delete old uploads from the Plex artwork picker.
+
+To revisit an earlier upload in Plex Web, open the movie, click the pencil and
+choose **Poster**. Here the first row shows the original, Anime and Classic Disney.
+
+![Plex Web’s Edit Sintel dialog with the Poster tab selected and three previous uploads](images/posters/picker.webp)
 
 ## Apply a style to several titles
 

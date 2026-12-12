@@ -21,6 +21,11 @@ and format badges, apply a style to a collection or restore the original.
 [Enable Posters](docs/posters.md) with the server owner's token on rex-addons 0.13.1
 or newer. AI is optional.
 
+![Plex Web showing Sintel with a moonlit paper theatre poster](docs/images/posters/paper-theatre.webp)
+
+[Compare the original, Anime, Classic Disney and this custom prompt in Plex](docs/posters.md#poster-styles-in-plex).
+AI adaptation of the *Sintel* poster. © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
+
 ## Add a repository, install an addon
 
 Addons come from **repositories**: any public git repository that holds them, on GitHub, GitLab,

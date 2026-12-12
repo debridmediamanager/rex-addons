@@ -1,0 +1,289 @@
+// Command local-files serves only the videos and associated artwork in the
+// configured folders. No URL component is ever interpreted as a file name.
+package main
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"maps"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const pageSize = 100
+
+type file struct {
+	root, name string
+	info       fs.FileInfo
+}
+
+type video struct {
+	ID     string `json:"id"`
+	Path   string `json:"path"`
+	Mode   string `json:"mode"`
+	Thumb  string `json:"thumb,omitempty"`
+	Poster string `json:"poster,omitempty"`
+}
+
+type catalog struct {
+	generation string
+	videos     []video
+	files      map[string]file
+}
+
+type library struct {
+	roots      map[string]string
+	token      string
+	allowEmpty bool
+	scanning   sync.Mutex
+	current    atomic.Pointer[catalog]
+}
+
+// rex-addons remembers the probe by id. Replacing a file needs a fresh
+// probe, even when the new copy has the same filename.
+func (c *catalog) add(f file) string {
+	key := fmt.Sprintf("%s:%d:%d", identity(f.root, f.name, f.info), f.info.Size(), f.info.ModTime().UnixNano())
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	c.files[id] = f
+	return id
+}
+
+func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	images := map[string]file{}
+	var videos []file
+	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name == "." {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		ext := strings.ToLower(path.Ext(name))
+		switch ext {
+		case ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".wmv", ".flv", ".3gp", ".ogv", ".jpg", ".jpeg", ".png", ".webp":
+		default:
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return nil
+		}
+		f := file{dir, name, info}
+		switch ext {
+		case ".jpg", ".jpeg", ".png", ".webp":
+			images[strings.ToLower(name)] = f
+		default:
+			videos = append(videos, f)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(videos) == 0 && !allowEmpty {
+		return fmt.Errorf("no videos in %q (check the mount or start with -allow-empty)", dir)
+	}
+	image := func(stems ...string) string {
+		for _, stem := range stems {
+			for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+				if pic, ok := images[strings.ToLower(stem)+ext]; ok {
+					return c.add(pic)
+				}
+			}
+		}
+		return ""
+	}
+	for _, v := range videos {
+		stem := strings.TrimSuffix(v.name, path.Ext(v.name))
+		parent := path.Dir(v.name)
+		// Prefer art beside the file. TV posters can live above a season folder.
+		poster := image(path.Join(parent, "poster"), path.Join(path.Dir(parent), "poster"))
+		c.videos = append(c.videos, video{
+			ID: c.add(v), Path: v.name, Mode: mode,
+			Thumb: image(stem+"-thumb", stem+"-poster", stem), Poster: poster,
+		})
+	}
+	return nil
+}
+
+func (l *library) refresh() (*catalog, error) {
+	l.scanning.Lock()
+	defer l.scanning.Unlock()
+	c := &catalog{videos: []video{}, files: map[string]file{}}
+	for _, dir := range slices.Sorted(maps.Keys(l.roots)) {
+		mode := l.roots[dir]
+		if err := c.scan(dir, mode, l.allowEmpty); err != nil {
+			return nil, err
+		}
+	}
+	// A second player scanning the same list must not invalidate an active
+	// cursor. A changed listing must never splice pages from different scans.
+	digest := sha256.New()
+	if err := json.NewEncoder(digest).Encode(c.videos); err != nil {
+		return nil, err
+	}
+	c.generation = fmt.Sprintf("%x", digest.Sum(nil))
+	// No partial result on an unreadable directory. Playback can use the
+	// previous complete scan while this one runs, even on a slow NAS.
+	l.current.Store(c)
+	return c, nil
+}
+
+func (l *library) list(w http.ResponseWriter, r *http.Request) {
+	var c *catalog
+	start := 0
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		generation, offset, _ := strings.Cut(cursor, ".")
+		n, err := strconv.Atoi(offset)
+		c = l.current.Load()
+		if err != nil || c == nil || generation != c.generation || n <= 0 || n >= len(c.videos) {
+			http.Error(w, "scan expired", http.StatusConflict)
+			return
+		}
+		start = n
+	} else {
+		var err error
+		c, err = l.refresh()
+		if err != nil {
+			log.Printf("scan: %v", err)
+			http.Error(w, "scan failed", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	end := min(start+pageSize, len(c.videos))
+	next := ""
+	if end < len(c.videos) {
+		next = c.generation + "." + strconv.Itoa(end)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"files": c.videos[start:end], "next": next})
+}
+
+func (l *library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+l.token)) != 1 {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != "GET" && r.Method != "HEAD" {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "read only", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Path == "/v1/list" {
+		l.list(w, r)
+		return
+	}
+	id, ok := strings.CutPrefix(r.URL.Path, "/v1/file/")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f, ok := l.current.Load().files[id]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	root, err := os.OpenRoot(f.root)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer root.Close()
+	name := filepath.FromSlash(f.name)
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	src, err := root.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer src.Close()
+	actual, err := src.Stat()
+	if err != nil || !os.SameFile(f.info, actual) || actual.Size() != f.info.Size() || !actual.ModTime().Equal(f.info.ModTime()) {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, f.name, actual.ModTime(), src)
+}
+
+func main() {
+	l := &library{roots: map[string]string{}, token: os.Getenv("REX_LOCAL_TOKEN")}
+	addr := flag.String("listen", "", "LAN or Tailscale IPv4 address and port, e.g. 192.168.1.20:32411")
+	flag.BoolVar(&l.allowEmpty, "allow-empty", false, "accept empty media folders during a scan")
+	for mode, description := range map[string]string{"folder": "mixed videos", "movies": "movies only", "shows": "numbered TV episodes only"} {
+		flag.Func(mode, description+" (repeatable)", func(dir string) error {
+			abs, err := filepath.Abs(dir)
+			if err != nil {
+				return err
+			}
+			if dir == "" || filepath.Dir(abs) == abs {
+				return fmt.Errorf("choose a media directory")
+			}
+			if _, exists := l.roots[abs]; exists {
+				return fmt.Errorf("duplicate directory")
+			}
+			l.roots[abs] = mode
+			return nil
+		})
+	}
+	flag.Parse()
+	if len(l.roots) == 0 || flag.NArg() != 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if len(l.token) < 24 || strings.IndexFunc(l.token, func(r rune) bool { return r < 33 || r > 126 }) != -1 {
+		log.Fatal("set REX_LOCAL_TOKEN to at least 24 printable ASCII characters without spaces")
+	}
+	ap, err := netip.ParseAddrPort(*addr)
+	if err != nil || !ap.Addr().Is4() || !(ap.Addr().IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ap.Addr())) {
+		log.Fatal("-listen needs a private IPv4 address and port, e.g. 192.168.1.20:32411")
+	}
+	c, err := l.refresh()
+	if err != nil {
+		log.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("Local Files at http://%s (%d videos)", listener.Addr(), len(c.videos))
+	server := http.Server{Handler: l, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Fatal(server.Serve(listener))
+}

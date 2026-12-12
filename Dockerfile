@@ -20,9 +20,9 @@ RUN apt-get update \
  && mkdir -p /data && chown rex-addons:rex-addons /data
 
 COPY --from=build /src/target/release/rex-addons /usr/local/bin/rex-addons
-# Installed on the first start and updated when a newer image bundles a newer version. Only
-# this repository's addons: other repositories are added in the settings page.
-COPY addons /opt/rex-addons/addons
+# Only auto-install the addon that works without configuration. Local Files
+# is installed from the official repository when the user has a server.
+COPY addons/internet-archive /opt/rex-addons/addons/internet-archive
 COPY LICENSE /opt/rex-addons/LICENSE
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 

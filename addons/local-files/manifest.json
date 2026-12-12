@@ -1,0 +1,19 @@
+{
+  "$schema": "../../types/manifest.schema.json",
+  "id": "local-files",
+  "name": "Local Files",
+  "version": "1.0.0",
+  "description": "Play movies and TV episodes from your computer or NAS. Run the read-only local-files helper from github.com/debridmediamanager/rex-addons on the computer with the videos.",
+  "host": "0.12",
+  "hosts": [],
+  "artwork": true,
+  "directories": [
+    {"name": "local-movies", "movies": "Local Movies"},
+    {"name": "local-shows", "shows": "Local TV Shows"}
+  ],
+  "config": [
+    {"key": "server", "type": "host", "label": "Local Files server", "required": true, "help": "Use the address the helper prints, for example http://192.168.1.20:32411. Loopback addresses are blocked."},
+    {"key": "token", "type": "secret", "label": "Access token", "required": true, "help": "Enter the same secret you set in REX_LOCAL_TOKEN on the file server."}
+  ],
+  "refresh_minutes": 5
+}

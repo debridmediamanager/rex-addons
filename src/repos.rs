@@ -246,7 +246,7 @@ mod tests {
         copy(Path::new(env!("CARGO_MANIFEST_DIR")), &fetched);
         let (found, _) = discover(&fetched);
         let _ = std::fs::remove_dir_all(&fetched);
-        assert_eq!(found.iter().map(|a| a.dir.as_str()).collect::<Vec<_>>(), ["addons/internet-archive"]);
+        assert_eq!(found.iter().map(|a| a.dir.as_str()).collect::<Vec<_>>(), ["addons/internet-archive", "addons/local-files"]);
     }
 
     #[test]

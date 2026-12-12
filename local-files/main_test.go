@@ -1,0 +1,135 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func put(t *testing.T, dir, name string) {
+	t.Helper()
+	full := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte("0123456789"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func request(t *testing.T, l *library, method, url, token, part string, status int) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(method, url, nil)
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	if part != "" {
+		r.Header.Set("Range", part)
+	}
+	w := httptest.NewRecorder()
+	l.ServeHTTP(w, r)
+	if w.Code != status {
+		t.Fatalf("%s %s got %d, want %d", method, url, w.Code, status)
+	}
+	return w
+}
+
+func TestReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"movie.MKV", "notes.txt", ".hidden.mp4", ".private/film.ts", "movie-thumb.jpg", "unrelated.jpg"} {
+		put(t, dir, name)
+	}
+	l := &library{roots: map[string]string{dir: "folder"}, token: "test"}
+	request(t, l, "GET", "/v1/list", "", "", 401)
+	request(t, l, "GET", "/v1/list", l.token, "", 200)
+	c := l.current.Load()
+	if len(c.videos) != 1 || len(c.files) != 2 || c.videos[0].Thumb == "" {
+		t.Fatalf("unexpected catalog: %+v", c.videos)
+	}
+	url := "/v1/file/" + c.videos[0].ID
+	request(t, l, "GET", url, "wrong", "", 401)
+	request(t, l, "DELETE", url, l.token, "", 405)
+	request(t, l, "GET", "/v1/file/../notes.txt", l.token, "", 404)
+	request(t, l, "GET", "/v1/file/movie.MKV", l.token, "", 404)
+	request(t, l, "GET", url, l.token, "bytes=10-", 416)
+	if w := request(t, l, "HEAD", url, l.token, "", 200); w.Body.Len() != 0 || w.Header().Get("Content-Length") != "10" {
+		t.Fatal("HEAD")
+	}
+	if w := request(t, l, "GET", url, l.token, "bytes=3-5", 206); w.Body.String() != "345" || w.Header().Get("Content-Range") != "bytes 3-5/10" {
+		t.Fatal("range")
+	}
+	if w := request(t, l, "GET", url, l.token, "bytes=-3", 206); w.Body.String() != "789" {
+		t.Fatal("suffix")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "movie.MKV"), []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	request(t, l, "GET", url, l.token, "", 404)
+	request(t, l, "GET", "/v1/list", l.token, "", 200)
+	if l.current.Load().videos[0].ID == c.videos[0].ID {
+		t.Fatal("the replacement would reuse the old probe")
+	}
+}
+
+func TestIncompleteScanAndLinks(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	put(t, dir, "folder/film.mp4")
+	put(t, outside, "film.mp4")
+	l := &library{roots: map[string]string{dir: "folder"}, token: "test"}
+	request(t, l, "GET", "/v1/list", l.token, "", 200)
+	old := l.current.Load()
+	if err := os.RemoveAll(filepath.Join(dir, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "film.mp4"), filepath.Join(dir, "bad.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	request(t, l, "GET", "/v1/file/"+old.videos[0].ID, l.token, "", 404)
+	request(t, l, "GET", "/v1/list", l.token, "", 503)
+	if l.current.Load() != old {
+		t.Fatal("failed scan replaced a complete one")
+	}
+	l.allowEmpty = true
+	request(t, l, "GET", "/v1/list", l.token, "", 200)
+	if len(l.current.Load().files) != 0 {
+		t.Fatal("listed symlinks")
+	}
+}
+
+func TestPages(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i <= pageSize; i++ {
+		put(t, dir, fmt.Sprintf("Episode-%03d.mp4", i))
+	}
+	l := &library{roots: map[string]string{dir: "shows"}, token: "test"}
+	var page struct {
+		Files []video
+		Next  string
+	}
+	read := func(url string) {
+		w := request(t, l, "GET", url, l.token, "", 200)
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read("/v1/list")
+	if len(page.Files) != pageSize || page.Next == "" {
+		t.Fatal("missing cursor")
+	}
+	url := "/v1/list?cursor=" + page.Next
+	read("/v1/list")
+	read(url)
+	if len(page.Files) != 1 || page.Next != "" || page.Files[0].Path != "Episode-100.mp4" {
+		t.Fatal("last page")
+	}
+	put(t, dir, "another.mp4")
+	read("/v1/list")
+	request(t, l, "GET", url, l.token, "", 409)
+}

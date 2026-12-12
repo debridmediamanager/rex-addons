@@ -1,7 +1,7 @@
 # rex-addons
 
 Small JavaScript addons that bring things into [rex](https://rex.debridmediamanager.com), and so
-into every Plex app: public domain films from the Internet Archive, or anything you write yourself. They run in
+into every Plex app: local video files, public domain films from the Internet Archive or anything you write yourself. They run in
 [rex for Android](https://notes.debridmediamanager.com/rex/android/), free, and in
 [zurg+rex](https://notes.debridmediamanager.com/zurg/guides/android/), a Plex server on your phone for sponsors that also
 connects your debrid and Usenet library to rex, or beside rex on a computer. Nothing is downloaded. When you press play, the addon
@@ -30,6 +30,7 @@ it again updates it with your settings kept.
 
 | Addon | What it brings |
 |---|---|
+| [Local Files](local-files/README.md) | Movies and TV episodes from folders on your computer or NAS. Run the read-only helper there, then enter its address and token in the addon. |
 | Internet Archive | Public domain feature films from archive.org: silents, classics, noir, B-movies. No setup, and it comes with the app. You can add films and shows of your own, such as classic TV and wrestling |
 
 ### Internet Archive's settings

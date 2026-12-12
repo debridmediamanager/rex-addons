@@ -12,6 +12,8 @@ mod git;
 mod internet_archive_tests;
 #[cfg(test)]
 mod iptv_guide_tests;
+#[cfg(test)]
+mod local_files_tests;
 mod net;
 #[cfg(test)]
 mod peertube_podcasts_tests;

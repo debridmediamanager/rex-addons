@@ -534,10 +534,11 @@
             .toLowerCase();
           const name =
             { imdb: 'IMDb', themoviedb: 'TMDb', tmdb: 'TMDb', rottentomatoes: 'RT' }[provider] || fallback;
-          const key = name === 'RT' ? name + ' ' + fallback : name;
+          const key = name === 'RT' ? (fallback.toLowerCase() === 'audience' ? 'RT Audience' : 'RT Critics') : name;
           found.set(key, key + ' ' + (name === 'RT' ? Math.round(n * 10) + '%' : Number(n).toFixed(1)));
         }
-        rating(m.ratingImage, m.rating, 'Critics');
+        // rex may mirror the audience score in rating without a ratingImage.
+        if (m.ratingImage || m.rating !== m.audienceRating) rating(m.ratingImage, m.rating, 'Rating');
         rating(m.audienceRatingImage, m.audienceRating, 'Audience');
         for (const r of m.Rating || []) rating(r.image, r.value, r.type || 'Rating');
         for (const b of m.badges) found.set(b, b);
@@ -655,7 +656,7 @@
           id: selected.id,
           style: opts.style,
           variant,
-          reference: opts.reference ? base : null,
+          reference: opts.reference ? base || null : null,
         });
         el('lettering').checked = true;
         await use(result.image);

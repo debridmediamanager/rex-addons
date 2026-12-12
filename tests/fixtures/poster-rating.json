@@ -1,0 +1,12 @@
+{
+  "rating": 5.7,
+  "Rating": [
+    {
+      "image": "themoviedb://image.rating",
+      "value": 5.7,
+      "type": "audience"
+    }
+  ],
+  "audienceRating": 5.7,
+  "audienceRatingImage": "themoviedb://image.rating"
+}

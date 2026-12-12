@@ -12,6 +12,14 @@ Addons can also find subtitles for rex, and translate them.
 rex-addons is the program that runs them. Each addon runs in its own sandbox: it can only reach
 the websites its manifest lists, it gets a memory and time limit, and it can't touch your files.
 
+## Posters
+
+Open **Posters** in the [local settings page](http://127.0.0.1:32410/) to edit movies, shows
+and seasons from any source. Start with the current poster, upload your own or generate an
+illustration. Preview ratings and format badges, apply a style to a collection or restore the
+original. [Enable Posters](docs/posters.md) with the server owner's token on rex-addons 0.13.0
+or newer. AI is optional.
+
 ## Add a repository, install an addon
 
 Addons come from **repositories**: any public git repository that holds them, on GitHub, GitLab,
@@ -159,7 +167,7 @@ services:
     volumes:
       - ./rex:/config
   rex-addons:
-    image: ghcr.io/debridmediamanager/rex-addons:0.12.4
+    image: ghcr.io/debridmediamanager/rex-addons:0.13.0
     restart: unless-stopped
     network_mode: host
     volumes:

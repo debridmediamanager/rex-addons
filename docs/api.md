@@ -5,6 +5,9 @@ builds it for this machine; `./build-android.sh` builds `target/android/<abi>/li
 for arm64-v8a, armeabi-v7a and x86_64 with the Android NDK (`ABIS=` and `OUT=` narrow and move
 that).
 
+The [Posters editor and API](posters.md) live in the host. A JavaScript addon cannot use
+the editor's rex owner token or AI key.
+
 ## The command
 
 ```

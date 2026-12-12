@@ -93,7 +93,8 @@ fn from_another_page(request: &Request) -> bool {
 const PAGE: &str = include_str!("settings.html");
 
 fn page(request: Request) {
-    let response = Response::from_string(PAGE)
+    let html = if request.url().split('?').next() == Some("/posters") { include_str!("posters.html") } else { PAGE };
+    let response = Response::from_string(html)
         .with_header(header("Content-Type", "text/html; charset=utf-8"))
         .with_header(header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"))
         .with_header(header("X-Frame-Options", "DENY"))
@@ -121,7 +122,7 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
             None => subtitles(app, request, &url),
         };
     }
-    let is_page = path == "/" && matches!(request.method(), Method::Get | Method::Head);
+    let is_page = matches!(path.as_str(), "/" | "/posters") && matches!(request.method(), Method::Get | Method::Head);
     if !is_page && !path.starts_with("/api/") && !path.starts_with("/relay/") {
         let _ = request.respond(error(404, "not found"));
         return;
@@ -152,9 +153,19 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
             return;
         }
     }
+    let posters = path.starts_with("/api/posters/");
+    if posters && token.is_none() {
+        let _ = request.respond(error(403, "Set REX_ADDONS_TOKEN and REX_POSTERS_TOKEN to enable Posters."));
+        return;
+    }
+    let limit = if posters { 24 << 20 } else { 1 << 20 };
     let mut body = String::new();
-    if request.as_reader().take(1 << 20).read_to_string(&mut body).is_err() {
+    if request.as_reader().take(limit + 1).read_to_string(&mut body).is_err() {
         let _ = request.respond(error(400, "the body is not UTF-8"));
+        return;
+    }
+    if body.len() as u64 > limit {
+        let _ = request.respond(error(413, "request too large"));
         return;
     }
     let method = request.method().clone();
@@ -186,6 +197,7 @@ fn api(app: &Arc<App>, method: &Method, path: &str, query: &str, body: &str) -> 
     let parts: Vec<&str> = path.trim_end_matches('/').split('/').skip(2).collect();
     let text = |body: &Json, key: &str| body[key].as_str().map(str::to_string).ok_or((400, format!("give {key}")));
     match (method, parts.as_slice()) {
+        (Method::Post, ["posters", action]) => crate::posters::handle(app, action, parse(body)?).map(|answer| (200, answer)),
         (Method::Get, ["status"]) => Ok((200, json!({
             "version": env!("CARGO_PKG_VERSION"),
             "rex": {"url": app.rex, "reachable": app.rex_reachable()},

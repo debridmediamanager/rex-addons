@@ -1,11 +1,12 @@
 [package]
 name = "rex-addons"
-version = "0.12.4"
+version = "0.13.0"
 edition = "2021"
 description = "Runs JavaScript addons in QuickJS sandboxes and feeds what they return to rex"
 license = "MIT"
 
 [dependencies]
+base64 = "0.22"
 rquickjs = "0.14"
 ureq = "2.12"
 tiny_http = "0.12"

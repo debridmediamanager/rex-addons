@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Posters · rex-addons</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --paper: #f6f2e9;
+        --muted: #a9adb5;
+        --line: #36383f;
+        --gold: #ffbf58;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 1370px;
+        padding: 24px;
+        background: #141519;
+        color: var(--paper);
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+      }
+      header,
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+        margin-bottom: 18px;
+      }
+      a {
+        color: var(--gold);
+        text-decoration: none;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 25px;
+        letter-spacing: -0.8px;
+      }
+      h2 {
+        font-size: 16px;
+        margin-bottom: 10px;
+      }
+      small,
+      .hint {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(230px, 1fr) minmax(290px, 1.65fr) minmax(300px, 1.2fr);
+        gap: 18px;
+        align-items: start;
+      }
+      section,
+      details {
+        border: 1px solid var(--line);
+        background: #1d1e23;
+        padding: 18px;
+        border-radius: 15px;
+        min-width: 0;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        border: 1px solid #44464d;
+        background: #282a30;
+        padding: 9px 11px;
+        font: inherit;
+        border-radius: 8px;
+        color: inherit;
+        max-width: 100%;
+        min-width: 0;
+      }
+      select,
+      textarea,
+      input:not([type='checkbox']) {
+        display: block;
+        width: 100%;
+        margin: 6px 0 12px;
+      }
+      input[type='checkbox'] {
+        accent-color: var(--gold);
+      }
+      button,
+      summary,
+      select {
+        cursor: pointer;
+      }
+      button:hover:enabled {
+        border-color: var(--gold);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .primary {
+        background: var(--gold);
+        color: #1e1911;
+        font-weight: 650;
+        border-color: transparent;
+      }
+      #titles {
+        overflow: auto;
+        max-height: 47vh;
+        margin: 12px 0;
+      }
+      #titles button {
+        display: block;
+        text-align: left;
+        width: 100%;
+        border-color: transparent;
+        background: none;
+        overflow-wrap: anywhere;
+      }
+      #titles button[aria-current='true'] {
+        color: var(--gold);
+        background: #403527;
+      }
+      #preview {
+        text-align: center;
+        background: radial-gradient(ellipse at 50% 30%, #35363d, #191a1f 77%);
+      }
+      #preview .row {
+        justify-content: center;
+        margin-top: 14px;
+      }
+      canvas {
+        display: block;
+        margin: 0 auto;
+        width: 100%;
+        max-width: min(360px, 39vh);
+        background: #121316;
+        border-radius: 9px;
+        box-shadow: 0 10px 24px #0006;
+      }
+      #name {
+        overflow-wrap: anywhere;
+      }
+      #message {
+        padding: 10px 0;
+        min-height: 44px;
+        margin-bottom: 8px;
+        color: var(--gold);
+      }
+      #message.error {
+        color: #ffa895;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+        margin: 18px 0;
+      }
+      #badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 10px 0;
+      }
+      #badges label {
+        background: #292c32;
+        border-radius: 6px;
+        padding: 4px 7px;
+        font-size: 14px;
+      }
+      label {
+        display: block;
+      }
+      details {
+        margin-top: 16px;
+      }
+      summary {
+        font-weight: 600;
+      }
+      details p {
+        margin: 12px 0;
+      }
+      #limit {
+        max-width: 90px;
+      }
+      #token {
+        max-width: 540px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 940px) {
+        main {
+          grid-template-columns: 1fr 1.3fr;
+        }
+        #edit {
+          grid-column: 1/-1;
+        }
+      }
+      @media (max-width: 630px) {
+        body {
+          padding: 14px;
+        }
+        main {
+          display: block;
+        }
+        section {
+          margin-bottom: 14px;
+        }
+        #titles {
+          max-height: 150px;
+        }
+        canvas {
+          max-width: 75%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="row">
+        <a href="/">← rex-addons</a>
+        <h1>Posters</h1>
+      </div>
+      <small id="provider"></small>
+    </header>
+    <section id="token" hidden>
+      <h2>Connect to rex-addons</h2>
+      <p class="hint">Enter the management token for this session. Keep the rex owner token on the server.</p>
+      <input aria-label="Management token" id="secret" type="password" autocomplete="off" />
+      <button class="primary" id="connect">Connect</button>
+    </section>
+    <div role="status" id="message"></div>
+    <main id="workspace" hidden>
+      <section>
+        <h2>Library</h2>
+        <select id="section" aria-label="Library"></select>
+        <select id="collection" aria-label="Collection"></select>
+        <input type="search" id="search" placeholder="Find a title…" aria-label="Search titles" />
+        <div id="titles"></div>
+        <div class="row">
+          <button id="prev">Previous</button><small id="count"></small><button id="next">Next</button>
+        </div>
+        <button id="seasons" hidden>Browse seasons</button>
+      </section>
+      <section id="preview">
+        <h2 id="name">Select a title</h2>
+        <canvas id="canvas" width="1000" height="1500" aria-label="Poster preview"></canvas>
+        <div class="row">
+          <button id="compare">Show current</button><button id="apply" class="primary">Apply poster</button>
+        </div>
+        <div class="row"><small id="state"></small><button id="restore" hidden>Restore original</button></div>
+      </section>
+      <section id="edit">
+        <h2>Artwork</h2>
+        <div class="row">
+          <button id="original">Original</button><button id="clean">Saved base</button
+          ><button id="upload">Upload…</button>
+        </div>
+        <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp" />
+        <hr />
+        <h2>AI illustration</h2>
+        <select id="style" aria-label="Style">
+          <option value="cinematic, dramatic lighting, rich color grading">Cinematic</option>
+          <option value="minimalist, iconic geometric shapes, two-tone palette">Minimalist</option>
+          <option value="hand-painted gouache, expressive brushwork">Illustrated</option>
+          <option value="retro 1980s VHS cover, airbrushed neon">Retro VHS</option>
+          <option value="Japanese theatrical print, bold ink and paper textures">Japanese print</option>
+          <option value="">Custom</option>
+        </select>
+        <textarea
+          id="prompt"
+          rows="2"
+          maxlength="450"
+          placeholder="Palette, composition or custom style…"
+          aria-label="Art direction"
+        ></textarea>
+        <label><input id="reference" type="checkbox" /> Use base artwork as a reference</label>
+        <p class="hint" id="privacy"></p>
+        <div class="row" style="margin-top: 12px">
+          <button id="generate">Generate</button><button id="another">New variation</button>
+        </div>
+        <hr />
+        <h2>Typography &amp; badges</h2>
+        <label><input type="checkbox" id="lettering" /> Add title and year</label>
+        <div id="badges"></div>
+        <label class="hint"
+          >Extra badges, separated by commas<input id="extra" placeholder="e.g. Director’s cut, IMAX"
+        /></label>
+        <select id="position" aria-label="Badge position">
+          <option value="top">Across the top</option>
+          <option value="bottom">Across the bottom</option>
+        </select>
+      </section>
+    </main>
+    <details id="batch" hidden>
+      <summary>Apply a style to this selection</summary>
+      <p id="scope"></p>
+      <label
+        >Action<select id="action">
+          <option value="refresh">Refresh badges on managed posters</option>
+          <option value="decorate">Add badges to existing artwork</option>
+          <option value="missing">Generate missing artwork</option>
+          <option value="all">Generate a matching set</option>
+        </select></label
+      >
+      <p class="hint">
+        Uses the current style, title setting and badge options. Skips manual picks and uploads. AI jobs send each
+        title’s details and any enabled reference to the configured provider and may cost money. Keep this page
+        open. Stop finishes the current title.
+      </p>
+      <label
+        >Maximum changes or AI requests per run <input type="number" id="limit" value="5" min="1" max="100"
+      /></label>
+      <label
+        ><input id="watch" type="checkbox" /> Check again every 30 minutes while open, with the same total
+        limit</label
+      >
+      <p class="hint">
+        Available for missing artwork and badge refresh. Refresh uses the saved layout for each title.
+      </p>
+      <div class="row"><button id="run">Review batch</button><button id="stop" disabled>Stop</button></div>
+      <p role="status" id="progress"></p>
+    </details>
+    <script>
+      'use strict';
+      const el = (id) => document.getElementById(id);
+      let token = '';
+      try {
+        token = localStorage.getItem('rex-addons-token') || '';
+      } catch {}
+      let provider,
+        titles = [],
+        page = 0,
+        selected,
+        info,
+        base,
+        artwork,
+        comparing = false,
+        busy = false,
+        stop = false;
+      let seasonParent = null,
+        selection = {},
+        wake = null;
+      const disabledBadges = new Set();
+      const canvas = el('canvas'),
+        ctx = canvas.getContext('2d');
+      const say = (text, error = false) => {
+        el('message').textContent = text;
+        el('message').className = error ? 'error' : '';
+      };
+      async function api(action, body = {}) {
+        const res = await fetch('/api/posters/' + action, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (res.status === 401) el('token').hidden = false;
+        if (!res.ok) throw Error(data.error || 'Request failed');
+        return data;
+      }
+      async function task(fn) {
+        if (busy) return;
+        busy = true;
+        el('workspace').inert = true;
+        el('run').disabled = true;
+        el('action').disabled = el('limit').disabled = true;
+        try {
+          await fn();
+        } catch (e) {
+          say(e.message, true);
+          el('progress').textContent = el('stop').disabled ? '' : 'Stopped. ' + e.message;
+        } finally {
+          busy = false;
+          el('action').disabled = el('limit').disabled = false;
+          el('workspace').inert = false;
+          el('run').disabled = false;
+          el('stop').disabled = true;
+          for (const id of ['apply', 'compare', 'original', 'upload', 'clean']) el(id).disabled = !info;
+          for (const id of ['generate', 'another']) el(id).disabled = !info || !provider;
+        }
+      }
+      function label(m) {
+        return [m.parentTitle, m.title, m.year].filter(Boolean).join(' · ');
+      }
+      function options(node, list) {
+        node.replaceChildren(...list.map((m) => new Option(m.title, m.id)));
+      }
+      async function browse(query) {
+        const items = [];
+        let start = 0;
+        do {
+          const data = await api('browse', { ...query, start });
+          items.push(...data.items);
+          if (data.next && data.next <= start) throw Error('rex did not advance to the next page.');
+          start = data.next;
+        } while (start);
+        return items;
+      }
+      async function init() {
+        const data = await api('browse');
+        el('token').hidden = true;
+        provider = data.ai;
+        el('provider').textContent = provider || 'Manual artwork';
+        el('privacy').textContent = provider
+          ? 'Sends title, synopsis, genre and optional reference to ' + provider + '. Generation may incur charges.'
+          : 'Set REX_POSTERS_SD_URL or REX_POSTERS_OPENAI_KEY on the host to generate artwork.';
+        options(el('section'), data.items);
+        if (!data.items.length) throw Error('No movie or show libraries found.');
+        el('workspace').hidden = el('batch').hidden = false;
+        await library();
+      }
+      async function library() {
+        const collections = await browse({ section: el('section').value, collections: true });
+        options(el('collection'), [{ id: '', title: 'All titles' }, ...collections]);
+        await load();
+      }
+      async function load(show = null) {
+        say('Loading titles…');
+        seasonParent = show;
+        page = 0;
+        el('search').value = '';
+        titles = [];
+        selected = info = base = artwork = null;
+        draw();
+        list();
+        el('name').textContent = 'Select a title';
+        el('state').textContent = '';
+        el('restore').hidden = true;
+        el('badges').replaceChildren();
+        el('seasons').hidden = !show;
+        el('seasons').textContent = show ? '← Back to shows' : 'Browse seasons';
+        const collection = el('collection').value;
+        selection = show ? { show } : collection ? { collection } : { section: el('section').value };
+        titles = await browse(selection);
+        list();
+        if (titles.length) await choose(titles[0]);
+        else say('No titles in this selection.');
+      }
+      function filtered() {
+        return titles.filter((m) => label(m).toLowerCase().includes(el('search').value.trim().toLowerCase()));
+      }
+      function list() {
+        const matches = filtered(),
+          start = page * 20;
+        el('titles').replaceChildren(
+          ...matches.slice(start, start + 20).map((m) => {
+            const button = document.createElement('button');
+            button.textContent = label(m);
+            button.setAttribute('aria-current', String(m.id === selected?.id));
+            button.onclick = () => task(() => choose(m));
+            return button;
+          }),
+        );
+        el('prev').disabled = !page;
+        el('next').disabled = start + 20 >= matches.length;
+        el('count').textContent = matches.length ? start + 1 + '–' + Math.min(start + 20, matches.length) : '0';
+        el('scope').textContent =
+          matches.length + ' titles across all matching pages. The search box narrows this set.';
+      }
+      async function bitmap(data) {
+        if (!data) return null;
+        const img = new Image();
+        const type = data.startsWith('/9j') ? 'jpeg' : data.startsWith('UklG') ? 'webp' : 'png';
+        img.src = 'data:image/' + type + ';base64,' + data;
+        await img.decode();
+        return img;
+      }
+      async function choose(m) {
+        say('Loading ' + m.title + '…');
+        const next = await api('item', { id: m.id });
+        const img = await bitmap(next.base);
+        if (next.layout) {
+          const { lettering, skip, bottom, extra } = next.layout;
+          el('lettering').checked = !!lettering;
+          el('position').value = bottom ? 'bottom' : 'top';
+          el('extra').value = (extra || []).join(', ');
+          disabledBadges.clear();
+          for (const key of skip || []) disabledBadges.add(key);
+        } else {
+          el('lettering').checked = false;
+          el('extra').value = '';
+          disabledBadges.clear();
+        }
+        selected = m;
+        info = next;
+        base = next.base;
+        artwork = img;
+        comparing = false;
+        el('name').textContent = label(info);
+        el('compare').textContent = 'Show current';
+        el('restore').hidden = !info.managed;
+        el('seasons').hidden = !seasonParent && m.type !== 'show';
+        el('state').textContent = info.managed
+          ? 'Managed by Posters'
+          : info.protected
+            ? 'Manual poster · protected'
+            : info.current
+              ? 'From rex'
+              : 'No poster yet';
+        el('badges').replaceChildren(
+          ...badges(info).map(([key, text]) => {
+            const label = document.createElement('label'),
+              box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = !disabledBadges.has(key);
+            box.onchange = () => {
+              box.checked ? disabledBadges.delete(key) : disabledBadges.add(key);
+              draw();
+            };
+            label.append(box, text);
+            return label;
+          }),
+        );
+        list();
+        draw();
+        say('Preview only. Apply changes the poster for everyone on this server.');
+      }
+      function badges(m) {
+        const found = new Map();
+        function rating(source, n, fallback) {
+          if (n == null || !Number.isFinite(Number(n))) return;
+          const provider = String(source || '')
+            .split(':')[0]
+            .toLowerCase();
+          const name =
+            { imdb: 'IMDb', themoviedb: 'TMDb', tmdb: 'TMDb', rottentomatoes: 'RT' }[provider] || fallback;
+          const key = name === 'RT' ? name + ' ' + fallback : name;
+          found.set(key, key + ' ' + (name === 'RT' ? Math.round(n * 10) + '%' : Number(n).toFixed(1)));
+        }
+        rating(m.ratingImage, m.rating, 'Critics');
+        rating(m.audienceRatingImage, m.audienceRating, 'Audience');
+        for (const r of m.Rating || []) rating(r.image, r.value, r.type || 'Rating');
+        for (const b of m.badges) found.set(b, b);
+        return [...found];
+      }
+      function paint(c, img, m, opts) {
+        c.fillStyle = '#111216';
+        c.fillRect(0, 0, 1000, 1500);
+        if (!img) {
+          c.fillStyle = '#c2c4cd';
+          c.font = '36px system-ui';
+          c.textAlign = 'center';
+          c.fillText('No artwork', 500, 750);
+          return;
+        }
+        const scale = Math.max(1000 / img.width, 1500 / img.height);
+        const w = img.width * scale,
+          h = img.height * scale;
+        c.drawImage(img, (1000 - w) / 2, (1500 - h) / 2, w, h);
+        if (!opts) return;
+        const labels = [
+          ...badges(m)
+            .filter(([key]) => !opts.skip.has(key))
+            .map((pair) => pair[1]),
+          ...opts.extra,
+        ];
+        c.font = 'bold 34px system-ui';
+        const lines = [[]];
+        let x = 38;
+        for (const text of labels) {
+          const width = Math.min(924, Math.ceil(c.measureText(text).width) + 42);
+          if (x + width > 962) {
+            lines.push([]);
+            x = 38;
+          }
+          lines.at(-1).push({ text, x, width });
+          x += width + 12;
+        }
+        const offset = opts.bottom && labels.length ? lines.length * 78 : 0;
+        if (opts.lettering) {
+          const gradient = c.createLinearGradient(0, 890 - offset, 0, 1500 - offset);
+          gradient.addColorStop(0, 'transparent');
+          gradient.addColorStop(1, '#06070aef');
+          c.fillStyle = gradient;
+          c.fillRect(0, 890 - offset, 1000, 610 + offset);
+          c.textAlign = 'center';
+          c.fillStyle = '#fff9ed';
+          c.font = '900 100px system-ui';
+          const title = (m.parentTitle || m.title).toUpperCase(),
+            words = title.split(/\s+/);
+          let first = title,
+            second = '';
+          if (c.measureText(title).width > 900 && words.length > 1) {
+            let best = Infinity;
+            for (let i = 1; i < words.length; i++) {
+              const a = words.slice(0, i).join(' '),
+                b = words.slice(i).join(' ');
+              const diff = Math.abs(c.measureText(a).width - c.measureText(b).width);
+              if (diff < best) {
+                best = diff;
+                first = a;
+                second = b;
+              }
+            }
+          }
+          const sub = m.parentTitle ? m.title : m.year;
+          const y = 1410 - offset - (sub ? 55 : 0);
+          c.fillText(first, 500, y - (second ? 110 : 0), 900);
+          if (second) c.fillText(second, 500, y, 900);
+          c.font = '600 42px system-ui';
+          if (sub) c.fillText(sub, 500, y + 72, 900);
+        }
+        c.font = 'bold 34px system-ui';
+        c.textAlign = 'left';
+        lines.forEach((line, i) =>
+          line.forEach(({ text, x, width }) => {
+            const y = (opts.bottom ? 1470 - offset : 38) + i * 78;
+            c.fillStyle = '#101116eb';
+            c.beginPath();
+            c.roundRect(x, y, width, 64, 14);
+            c.fill();
+            c.fillStyle = '#fff';
+            c.fillText(text, x + 21, y + 44, width - 42);
+          }),
+        );
+      }
+      function settings() {
+        return {
+          lettering: el('lettering').checked,
+          skip: new Set(disabledBadges),
+          bottom: el('position').value === 'bottom',
+          extra: el('extra')
+            .value.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          reference: el('reference').checked,
+          style: [el('style').value, el('prompt').value.trim()].filter(Boolean).join(', '),
+        };
+      }
+      function draw() {
+        comparing = false;
+        el('compare').textContent = 'Show current';
+        paint(ctx, artwork, info, settings());
+      }
+      async function use(data) {
+        if (!data) throw Error('No artwork available. Upload or generate an image first.');
+        artwork = await bitmap(data);
+        base = data;
+        draw();
+      }
+      async function generate(variant) {
+        const opts = settings();
+        say('Generating artwork…');
+        const result = await api('generate', {
+          id: selected.id,
+          style: opts.style,
+          variant,
+          reference: opts.reference ? base : null,
+        });
+        el('lettering').checked = true;
+        await use(result.image);
+        say(result.cached ? 'Loaded cached artwork.' : 'New preview ready. Apply to save it to rex.');
+      }
+      function jpeg(node) {
+        return node.toDataURL('image/jpeg', 0.94).split(',')[1];
+      }
+      async function save(m, data, clean, node, opts, replace = false) {
+        if (!clean) throw Error('Upload or generate artwork first.');
+        const layout = { lettering: opts.lettering, bottom: opts.bottom, extra: opts.extra, skip: [...opts.skip] };
+        return api('apply', { id: m.id, expected: data.revision, image: jpeg(node), base: clean, replace, layout });
+      }
+      async function batch() {
+        let rows = filtered();
+        const mode = el('action').value,
+          limit = Number(el('limit').value),
+          opts = settings();
+        const ai = mode === 'missing' || mode === 'all';
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !rows.length)
+          throw Error('Choose titles and a limit between 1 and 100.');
+        if (ai && (!provider || !opts.style)) throw Error('Choose a style and configure an AI provider first.');
+        const watch = el('watch').checked && ['missing', 'refresh'].includes(mode);
+        const ceiling = watch ? limit : Math.min(rows.length, limit);
+        const schedule = watch ? ' Check again every 30 minutes until stopped or the total limit is reached.' : '';
+        if (
+          !confirm(
+            el('action').selectedOptions[0].text +
+              ' for up to ' +
+              ceiling +
+              ' titles? ' +
+              (ai ? 'This sends data to ' + provider + ' and can incur charges. ' : '') +
+              'Changes are visible to everyone.' +
+              schedule,
+          )
+        )
+          return;
+        const node = document.createElement('canvas');
+        node.width = 1000;
+        node.height = 1500;
+        let changed = 0,
+          skipped = 0,
+          attempted = 0;
+        stop = false;
+        el('stop').disabled = false;
+        do {
+          for (const m of rows) {
+            if (stop || changed >= ceiling || attempted >= ceiling) break;
+            el('progress').textContent = changed + ' applied · ' + skipped + ' skipped · ' + m.title;
+            if (mode === 'missing' && !m.missing) {
+              skipped++;
+              continue;
+            }
+            const data = await api('item', { id: m.id });
+            if (
+              data.protected ||
+              (mode === 'refresh' && !data.managed) ||
+              (mode === 'missing' && data.current) ||
+              (!ai && !data.base)
+            ) {
+              skipped++;
+              continue;
+            }
+            let clean = data.base;
+            if (ai) {
+              attempted++;
+              clean = (
+                await api('generate', {
+                  id: m.id,
+                  style: opts.style,
+                  reference: opts.reference ? data.base || null : null,
+                })
+              ).image;
+            }
+            const layout =
+              mode === 'refresh' && data.layout ? { ...data.layout, skip: new Set(data.layout.skip) } : opts;
+            paint(node.getContext('2d'), await bitmap(clean), data, layout);
+            const result = await save(m, data, clean, node, layout);
+            if (result.unchanged) skipped++;
+            else changed++;
+          }
+          if (!watch || stop || changed >= ceiling || attempted >= ceiling) break;
+          el('progress').textContent = changed + ' applied. Waiting 30 minutes before checking again.';
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, 30 * 60 * 1000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = null;
+          if (stop) break;
+          titles = await browse(selection);
+          rows = filtered();
+          list();
+        } while (!stop);
+        el('progress').textContent =
+          (stop ? 'Stopped. ' : 'Finished. ') + changed + ' applied · ' + skipped + ' skipped.';
+        if (selected) await choose(selected);
+      }
+      el('connect').onclick = () =>
+        task(() => {
+          token = el('secret').value;
+          el('secret').value = '';
+          return init();
+        });
+      el('section').onchange = () => task(library);
+      el('collection').onchange = () => task(() => load());
+      el('seasons').onclick = () => task(() => load(seasonParent ? null : selected.id));
+      el('search').oninput = () => {
+        page = 0;
+        list();
+      };
+      el('prev').onclick = () => {
+        page--;
+        list();
+      };
+      el('next').onclick = () => {
+        page++;
+        list();
+      };
+      for (const key of ['lettering', 'extra', 'position']) el(key).oninput = draw;
+      el('original').onclick = () => task(() => use(info.original));
+      el('clean').onclick = () => task(() => use(info.base));
+      el('generate').onclick = () => task(() => generate(0));
+      el('another').onclick = () => task(() => generate(Date.now()));
+      el('upload').onclick = () => el('file').click();
+      el('file').onchange = () =>
+        task(async () => {
+          const file = el('file').files[0];
+          el('file').value = '';
+          if (!file) return;
+          if (file.size > 8 * 1024 * 1024) throw Error('Choose an image under 8 MiB.');
+          const url = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          });
+          await use(url.split(',')[1]);
+        });
+      el('compare').onclick = () =>
+        task(async () => {
+          if (comparing) return draw();
+          paint(ctx, await bitmap(info.current), info, null);
+          comparing = true;
+          el('compare').textContent = 'Show preview';
+        });
+      el('apply').onclick = () =>
+        task(async () => {
+          if (comparing) throw Error('Show the preview before applying.');
+          if (info.protected && !confirm('Replace your manually selected poster? The original will be saved.'))
+            return;
+          const result = await save(selected, info, base, canvas, settings(), info.protected);
+          await choose(selected);
+          say(result.unchanged ? 'Poster unchanged.' : 'Poster applied.');
+        });
+      el('restore').onclick = () =>
+        task(async () => {
+          await api('restore', { id: selected.id, expected: info.revision });
+          await choose(selected);
+          say('Original restored.');
+        });
+      el('run').onclick = () => task(batch);
+      el('stop').onclick = () => {
+        stop = true;
+        wake?.();
+      };
+      el('action').onchange = () => {
+        const mode = el('action').value;
+        el('watch').disabled = !['missing', 'refresh'].includes(mode);
+        if (el('watch').disabled) el('watch').checked = false;
+        if (mode === 'missing' || mode === 'all') {
+          el('lettering').checked = true;
+          draw();
+        }
+      };
+      task(init);
+    </script>
+  </body>
+</html>

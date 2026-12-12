@@ -7,16 +7,18 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-IP = os.environ["LOCAL_FILES_IP"]
+COMPOSE = "--compose" in sys.argv
+IP = "10.221.42.2" if COMPOSE else os.environ["LOCAL_FILES_IP"]
 REX = "http://127.0.0.1:" + os.getenv("REX_PORT", "32171")
 HOST = "http://127.0.0.1:" + os.getenv("HOST_PORT", "32172")
-SERVER = IP + ":" + os.getenv("LOCAL_FILES_PORT", "32173")
+SERVER = IP + ":" + ("32411" if COMPOSE else os.getenv("LOCAL_FILES_PORT", "32173"))
 API = HOST + "/api/addons/local-files"
 TOKEN = secrets.token_hex(24)
 PLEX = {"X-Plex-Token": secrets.token_hex(24), "Accept": "application/json"}
@@ -76,6 +78,36 @@ def verify_part(item, original):
                    input=data, check=True)
 
 
+def helper(stack, movies, shows):
+    if not COMPOSE:
+        start(stack, os.environ["LOCAL_FILES_BIN"], "-listen", SERVER, "-movies", movies,
+              "-shows", shows, REX_LOCAL_TOKEN=TOKEN)
+        return None
+
+    assert os.getuid() != 0, "use a non-root account with Docker access"
+    project = "local-test-" + secrets.token_hex(6)
+    secret = movies.parent / "secret"
+    secret.touch(mode=0o600)
+    secret.write_text(TOKEN + "\n")
+    env = dict(os.environ, LOCAL_TOKEN_FILE=str(secret), MOVIES_DIR=str(movies), SHOWS_DIR=str(shows),
+               MEDIA_UID=str(os.getuid()), MEDIA_GID=str(os.getgid()))
+
+    def compose(*args):
+        return subprocess.check_output(["docker", "compose", "-p", project, "-f",
+                                        ROOT / "local-files/compose.yaml", *args], env=env)
+
+    stack.callback(compose, "down", "--volumes", "--rmi", "local")
+    compose("up", "--detach", "--build")
+    cid = compose("ps", "--all", "--quiet", "local-files").decode().strip()
+    info, = json.loads(subprocess.check_output(["docker", "inspect", cid]))
+    assert TOKEN not in json.dumps(info)
+    assert info["HostConfig"]["ReadonlyRootfs"] and not info["HostConfig"]["PortBindings"]
+    assert info["Config"]["User"].split(":")[0] == str(os.getuid())
+    mounts = {m["Destination"]: m for m in info["Mounts"]}
+    assert all(not mounts[path]["RW"] for path in ["/movies", "/shows", "/run/secrets/local_token"])
+    return compose
+
+
 def run(work, stack):
     movies = work / "movies"
     shows = work / "shows"
@@ -94,11 +126,18 @@ def run(work, stack):
 
     bundle = work / "bundle"
     shutil.copytree(ROOT / "addons/local-files", bundle / "local-files")
-    start(stack, os.environ["LOCAL_FILES_BIN"], "-listen", SERVER, "-movies", movies,
-          "-shows", shows, REX_LOCAL_TOKEN=TOKEN)
+    compose = helper(stack, movies, shows)
     auth = {"Authorization": "Bearer " + TOKEN}
     listing = json.loads(wait(lambda: request("http://" + SERVER + "/v1/list", auth)))
     assert len(listing["files"]) == 4
+    url = "http://" + SERVER + "/v1/file/" + listing["files"][0]["id"]
+    for headers, method, code in [({}, "GET", 401), (auth, "DELETE", 405)]:
+        try:
+            request(url, headers, method=method)
+            raise AssertionError("unexpected file access")
+        except urllib.error.HTTPError as error:
+            assert error.code == code
+    assert film.exists()
     start(stack, os.environ["REX_BIN"], "--port", REX.split(":")[-1], "--catalog", work / "rex.db",
           "--no-state", "--gdm", "off", "--token", PLEX["X-Plex-Token"],
           REX_DIRECT_URL="off", REX_PLEXTV_URL="http://127.0.0.1:9", REX_TRANSCODER="off",
@@ -131,12 +170,26 @@ def run(work, stack):
     assert request(HOST + "/bytes/local-files/.artwork/" + art) == poster.read_bytes()
     print("PASS libraries, titles, season, episodes, warnings, artwork, seeking and decoded playback")
 
-    movies.rename(work / "offline")
+    if compose:
+        for action in [("restart",), ("up", "--detach", "--force-recreate")]:
+            compose(*action)
+            assert json.loads(wait(lambda: request("http://" + SERVER + "/v1/list", auth))) == listing
+            request(API + "/sync", method="POST")
+            synced()
+            assert titles("Local Movies")[0]["ratingKey"] == movie["ratingKey"]
+            verify_part(movie, film)
+        assert TOKEN.encode() not in compose("logs")
+        print("PASS private bridge, secret, read-only mounts, restart and replacement")
+
+    # Move the contents off the mounted root. Renaming a bind source leaves
+    # the original directory mounted inside the running container.
+    disconnected = film if compose else movies
+    disconnected.rename(work / "offline")
     request(API + "/sync", method="POST")
     synced(error=True)
     assert titles("Local Movies")[0]["ratingKey"] == movie["ratingKey"]
     verify_part(episodes[2, 3], episode)
-    (work / "offline").rename(movies)
+    (work / "offline").rename(disconnected)
     (shows / "The.Example.2x05.Return.mp4").unlink()
     shutil.copyfile(film, movies / "Second.mp4")
     request(API + "/sync", method="POST")

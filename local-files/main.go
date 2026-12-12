@@ -243,8 +243,26 @@ func (l *library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, f.name, actual.ModTime(), src)
 }
 
+func readToken() (string, error) {
+	token := os.Getenv("REX_LOCAL_TOKEN")
+	if file := os.Getenv("REX_LOCAL_TOKEN_FILE"); file != "" {
+		if token != "" {
+			return "", fmt.Errorf("set only one of REX_LOCAL_TOKEN and REX_LOCAL_TOKEN_FILE")
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", fmt.Errorf("read REX_LOCAL_TOKEN_FILE: %w", err)
+		}
+		token = strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	}
+	if len(token) < 24 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) != -1 {
+		return "", fmt.Errorf("set REX_LOCAL_TOKEN or REX_LOCAL_TOKEN_FILE to supply at least 24 printable ASCII characters without spaces")
+	}
+	return token, nil
+}
+
 func main() {
-	l := &library{roots: map[string]string{}, token: os.Getenv("REX_LOCAL_TOKEN")}
+	l := &library{roots: map[string]string{}}
 	addr := flag.String("listen", "", "LAN or Tailscale IPv4 address and port, e.g. 192.168.1.20:32411")
 	flag.BoolVar(&l.allowEmpty, "allow-empty", false, "accept empty media folders during a scan")
 	for mode, description := range map[string]string{"folder": "mixed videos", "movies": "movies only", "shows": "numbered TV episodes only"} {
@@ -268,9 +286,11 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if len(l.token) < 24 || strings.IndexFunc(l.token, func(r rune) bool { return r < 33 || r > 126 }) != -1 {
-		log.Fatal("set REX_LOCAL_TOKEN to at least 24 printable ASCII characters without spaces")
+	token, err := readToken()
+	if err != nil {
+		log.Fatal(err)
 	}
+	l.token = token
 	ap, err := netip.ParseAddrPort(*addr)
 	if err != nil || !ap.Addr().Is4() || !(ap.Addr().IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ap.Addr())) {
 		log.Fatal("-listen needs a private IPv4 address and port, e.g. 192.168.1.20:32411")

@@ -1,0 +1,38 @@
+# Linux Docker Engine. The addon host runs on this machine with host networking.
+services:
+  local-files:
+    build: .
+    user: "${MEDIA_UID:?Set a non-root MEDIA_UID}:${MEDIA_GID:?Set MEDIA_GID}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      media:
+        ipv4_address: 10.221.42.2
+    environment:
+      REX_LOCAL_TOKEN_FILE: /run/secrets/local_token
+    secrets: [local_token]
+    command: ["-listen", "10.221.42.2:32411", "-movies", "/movies", "-shows", "/shows"]
+    volumes:
+      - type: bind
+        source: ${MOVIES_DIR:?Set MOVIES_DIR}
+        target: /movies
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SHOWS_DIR:?Set SHOWS_DIR}
+        target: /shows
+        read_only: true
+        bind:
+          create_host_path: false
+secrets:
+  local_token:
+    file: ${LOCAL_TOKEN_FILE:?Set LOCAL_TOKEN_FILE to the absolute path of the token file}
+networks:
+  media:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.221.42.0/29

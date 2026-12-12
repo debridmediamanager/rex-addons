@@ -133,3 +133,35 @@ func TestPages(t *testing.T) {
 	read("/v1/list")
 	request(t, l, "GET", url, l.token, "", 409)
 }
+
+func TestTokenFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "token")
+	token := "a-test-placeholder-12345"
+	t.Setenv("REX_LOCAL_TOKEN", token)
+	t.Setenv("REX_LOCAL_TOKEN_FILE", "")
+	if got, err := readToken(); err != nil || got != token {
+		t.Fatal("environment token was not accepted")
+	}
+	t.Setenv("REX_LOCAL_TOKEN_FILE", path)
+	if _, err := readToken(); err == nil {
+		t.Fatal("ambiguous token sources accepted")
+	}
+	t.Setenv("REX_LOCAL_TOKEN", "")
+	if _, err := readToken(); err == nil {
+		t.Fatal("missing secret accepted")
+	}
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{{token, true}, {token + "\n", true}, {token + "\r\n", true},
+		{"", false}, {"short", false}, {token + " ", false}, {token + "\nextra", false}} {
+		if err := os.WriteFile(path, []byte(tc.value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readToken()
+		if (err == nil) != tc.valid || tc.valid && got != token {
+			t.Fatal("incorrect token validation")
+		}
+	}
+}

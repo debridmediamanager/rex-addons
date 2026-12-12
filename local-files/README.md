@@ -6,6 +6,26 @@ connects to it and sends your movies and episodes to rex.
 
 ## Start the helper
 
+### Docker Compose on Linux
+
+Use this option on a Linux NAS or computer running Docker Engine with the Docker Compose plugin. Run rex-addons on the same host, either directly or with host networking. The helper has its own internal bridge. It publishes no port on the LAN. For a separate addon host, use the native helper below.
+
+1. In a checkout of [rex-addons](https://github.com/debridmediamanager/rex-addons), open `local-files/`. Choose a non-root account that can read the videos. Both directories must exist and contain videos. For just one directory, remove the other bind mount and the matching flag and path from `command` in [compose.yaml](compose.yaml).
+2. Pick a random password of at least 24 printable ASCII characters without spaces. Store it as a single line in a secret file outside the checkout and media folders. The file must be owned by the account running the helper with mode `0600`. Set the three paths below for your system.
+
+```bash
+export MEDIA_UID="$(id -u)" MEDIA_GID="$(id -g)"
+export MOVIES_DIR=/media/Movies SHOWS_DIR=/media/TV
+export LOCAL_TOKEN_FILE="$HOME/.config/rex/local-files.token"
+docker compose up -d --build
+```
+
+3. [Connect the addon](#connect-the-addon) to `http://10.221.42.2:32411` with that same password. If this subnet is already in use, change the subnet, container address and listen address together and use the new address in the addon. The helper accepts a private IPv4 address or a Tailscale IPv4 address. The addon blocks loopback.
+
+Compose mounts both media directories and the helper filesystem read-only. It supplies the password as a secret file. Keep the container paths and host folders stable during upgrades to preserve file IDs. To upgrade, update the checkout and repeat step 2 with the same settings. After changing a mount or rotating the password, add `--force-recreate` to the Compose command. Update the addon password too if it changed.
+
+### Native build
+
 Use a machine with Go 1.25 or newer. From a checkout of [rex-addons](https://github.com/debridmediamanager/rex-addons), build the helper once.
 
 ```sh
@@ -20,6 +40,8 @@ read -rsp 'Local Files token: ' REX_LOCAL_TOKEN
 export REX_LOCAL_TOKEN
 ./rex-local-files -listen 192.168.1.20:32411 -movies /media/Movies -shows /media/TV
 ```
+
+For a service, you can set `REX_LOCAL_TOKEN_FILE` to a password file readable only by the service account instead of setting `REX_LOCAL_TOKEN`. Supply only one.
 
 Leave it running. The helper prints its address and video count. It needs read access only. Use a trusted network or Tailscale, since the connection uses HTTP. Keep the port private. Even on the same machine, use its network address because the addon sandbox blocks localhost.
 
@@ -54,3 +76,5 @@ If any root is missing, unreadable or has no videos, the scan fails and the last
 ## Test
 
 Run `go test -race ./...` here and `cargo test --locked` in the parent directory with its community submodule initialized. For playback, set `REX_BIN`, `REX_ADDONS_BIN` and `LOCAL_FILES_BIN` to the three executable paths and `LOCAL_FILES_IP` to the test host’s private IPv4 address. Run `python3 ../tests/e2e-local-files.py` with FFmpeg and ffprobe on PATH. The test starts isolated processes on ports 32171–32173, creates disposable videos and reads them through rex.
+
+To test the Compose build with a non-root Docker account, set `REX_BIN` and `REX_ADDONS_BIN` and run `python3 ../tests/e2e-local-files.py --compose`. This uses the private bridge defined in `compose.yaml` and temporary media folders. Leave its subnet free for the test.

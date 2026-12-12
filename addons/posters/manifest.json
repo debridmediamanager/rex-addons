@@ -1,0 +1,134 @@
+{
+  "$schema": "../../types/manifest.schema.json",
+  "id": "posters",
+  "name": "Posters",
+  "version": "1.0.0",
+  "host": "0.14",
+  "description": "Restyle existing posters, generate missing artwork and add ratings and media badges to movies, shows and seasons.",
+  "hosts": [],
+  "config": [
+    {
+      "key": "style",
+      "label": "Default style",
+      "type": "select",
+      "default": "Cinematic",
+      "options": [
+        {
+          "value": "Anime",
+          "label": "Anime"
+        },
+        {
+          "value": "Classic Disney",
+          "label": "Classic Disney"
+        },
+        {
+          "value": "Disney 3D",
+          "label": "Disney 3D"
+        },
+        {
+          "value": "90s anime",
+          "label": "90s anime"
+        },
+        {
+          "value": "Claymation",
+          "label": "Claymation"
+        },
+        {
+          "value": "Paper cutout",
+          "label": "Paper cutout"
+        },
+        {
+          "value": "Comic book",
+          "label": "Comic book"
+        },
+        {
+          "value": "Manga",
+          "label": "Manga"
+        },
+        {
+          "value": "Art Deco",
+          "label": "Art Deco"
+        },
+        {
+          "value": "Art Nouveau",
+          "label": "Art Nouveau"
+        },
+        {
+          "value": "Stained glass",
+          "label": "Stained glass"
+        },
+        {
+          "value": "Linocut",
+          "label": "Linocut"
+        },
+        {
+          "value": "Watercolor",
+          "label": "Watercolor"
+        },
+        {
+          "value": "Film noir",
+          "label": "Film noir"
+        },
+        {
+          "value": "Cyberpunk",
+          "label": "Cyberpunk"
+        },
+        {
+          "value": "Pixel art",
+          "label": "Pixel art"
+        },
+        {
+          "value": "Retro sci-fi",
+          "label": "Retro sci-fi"
+        },
+        {
+          "value": "Gothic horror",
+          "label": "Gothic horror"
+        },
+        {
+          "value": "Cinematic",
+          "label": "Cinematic"
+        },
+        {
+          "value": "Minimalist",
+          "label": "Minimalist"
+        },
+        {
+          "value": "Illustrated",
+          "label": "Illustrated"
+        },
+        {
+          "value": "Retro VHS",
+          "label": "Retro VHS"
+        },
+        {
+          "value": "Japanese print",
+          "label": "Japanese print"
+        },
+        {
+          "value": "Custom prompt",
+          "label": "Custom prompt"
+        }
+      ]
+    },
+    {
+      "key": "ratings",
+      "label": "Include ratings",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "formats",
+      "label": "Include media badges",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "batch",
+      "label": "Default batch limit",
+      "type": "number",
+      "default": 5,
+      "help": "Between 1 and 100 titles per run."
+    }
+  ]
+}

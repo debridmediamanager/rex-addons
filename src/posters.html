@@ -289,98 +289,6 @@
           <small id="sourceHint"></small>
         </div>
         <select id="style" aria-label="Style">
-          <optgroup label="Animation">
-            <option value="Japanese anime film, crisp ink contours, cel shadows, luminous painted skies">
-              Anime
-            </option>
-            <option
-              value="classic Disney fairy-tale animation, expressive hand-drawn characters, flowing lines, soft watercolor backgrounds"
-            >
-              Classic Disney
-            </option>
-            <option
-              value="modern Disney 3D animation, expressive sculpted characters, rich fabrics, warm rim lighting"
-            >
-              Disney 3D
-            </option>
-            <option value="1990s anime OVA, sharp ink lines, dramatic backlight, analog cel grain">
-              90s anime
-            </option>
-            <option
-              value="handmade stop-motion clay figures, fingerprint textures, miniature sets and practical lighting"
-            >
-              Claymation
-            </option>
-            <option
-              value="layered paper cutout animation, crisp silhouettes, tactile paper fibers and real cast shadows"
-            >
-              Paper cutout
-            </option>
-          </optgroup>
-          <optgroup label="Print &amp; illustration">
-            <option value="vintage superhero comic cover, bold black inks, Ben-Day dots, limited primary colors">
-              Comic book
-            </option>
-            <option
-              value="black and white manga splash page, flowing brush ink, fine screentones, dynamic speed lines"
-            >
-              Manga
-            </option>
-            <option
-              value="Art Deco lithograph, fan shapes, metallic gold on deep emerald, clean geometric silhouettes"
-            >
-              Art Deco
-            </option>
-            <option value="Art Nouveau illustration, sinuous botanical borders, muted jewel tones and gold leaf">
-              Art Nouveau
-            </option>
-            <option
-              value="stained glass window, rich translucent jewel colors divided by black lead lines, shafts of sunlight"
-            >
-              Stained glass
-            </option>
-            <option value="bold linocut, carved hatching, rough black ink, vermilion and cream paper">
-              Linocut
-            </option>
-            <option value="delicate watercolor and pen, loose pigment blooms and warm textured paper">
-              Watercolor
-            </option>
-          </optgroup>
-          <optgroup label="Cinema &amp; retro">
-            <option
-              value="1940s film noir, high contrast silver gelatin photograph, deep chiaroscuro and hard slatted shadows"
-            >
-              Film noir
-            </option>
-            <option
-              value="neon cyberpunk concept art, rainy night reflections, electric cyan and magenta edge lighting"
-            >
-              Cyberpunk
-            </option>
-            <option
-              value="16-bit pixel art, hand-placed square pixels, limited arcade palette, deliberate dithering"
-            >
-              Pixel art
-            </option>
-            <option
-              value="1970s space opera paperback, airbrushed star fields, iridescent light and sweeping painted forms"
-            >
-              Retro sci-fi
-            </option>
-            <option
-              value="gothic horror oil painting, candlelit faces, velvet shadows, crimson accents, misty chiaroscuro"
-            >
-              Gothic horror
-            </option>
-          </optgroup>
-          <optgroup label="Essentials">
-            <option selected value="cinematic, dramatic lighting, rich color grading">Cinematic</option>
-            <option value="minimalist, iconic geometric shapes, two-tone palette">Minimalist</option>
-            <option value="hand-painted gouache, expressive brushwork">Illustrated</option>
-            <option value="retro 1980s VHS cover, airbrushed neon">Retro VHS</option>
-            <option value="Japanese theatrical print, bold ink and paper textures">Japanese print</option>
-          </optgroup>
-          <option value="">Custom prompt</option>
         </select>
         <textarea
           id="prompt"
@@ -412,10 +320,6 @@
       <p id="scope"></p>
       <label
         >Action<select id="action">
-          <option value="refresh">Refresh badges on managed posters</option>
-          <option value="decorate">Add badges to existing artwork</option>
-          <option value="missing">Generate missing artwork</option>
-          <option value="all">Generate a matching set</option>
         </select></label
       >
       <p class="hint">
@@ -467,7 +371,7 @@
         const res = await fetch('/api/posters/' + action, {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, addon: new URLSearchParams(location.search).get('addon') || 'posters' }),
         });
         const data = await res.json();
         if (res.status === 401) el('token').hidden = false;
@@ -515,12 +419,27 @@
       async function init() {
         const data = await api('browse');
         el('token').hidden = true;
+        const { styles, defaultStyle, limit, batches } = data.editor;
+        const groups = new Map();
+        for (const style of styles) {
+          if (!groups.has(style.group)) {
+            const group = document.createElement('optgroup');
+            group.label = style.group;
+            groups.set(style.group, group);
+          }
+          groups.get(style.group).append(new Option(style.name, style.prompt, false, style.name === defaultStyle));
+        }
+        el('style').replaceChildren(...groups.values(), new Option('Custom prompt', '', false, defaultStyle === 'Custom prompt'));
+        el('action').replaceChildren(...batches.map(b => new Option(b.label, b.action)));
+        el('limit').value = limit;
         provider = data.ai;
         el('provider').textContent = provider || 'Manual artwork';
         options(el('section'), data.items);
         if (!data.items.length) throw Error('No movie or show libraries found.');
-        el('workspace').hidden = el('batch').hidden = false;
+        el('workspace').hidden = false;
+        el('batch').hidden = !batches.length;
         await library();
+        el('action').onchange();
       }
       async function library() {
         const collections = await browse({ section: el('section').value, collections: true });
@@ -614,7 +533,7 @@
               ? 'From rex'
               : 'No poster yet';
         el('badges').replaceChildren(
-          ...badges(info).map(([key, text]) => {
+          ...info.overlay.badges.map(([key, text]) => {
             const label = document.createElement('label'),
               box = document.createElement('input');
             box.type = 'checkbox';
@@ -630,25 +549,6 @@
         list();
         draw();
         say('Preview only. Apply changes the poster for everyone on this server.');
-      }
-      function badges(m) {
-        const found = new Map();
-        function rating(source, n, fallback) {
-          if (n == null || !Number.isFinite(Number(n))) return;
-          const provider = String(source || '')
-            .split(':')[0]
-            .toLowerCase();
-          const name =
-            { imdb: 'IMDb', themoviedb: 'TMDb', tmdb: 'TMDb', rottentomatoes: 'RT' }[provider] || fallback;
-          const key = name === 'RT' ? (fallback.toLowerCase() === 'audience' ? 'RT Audience' : 'RT Critics') : name;
-          found.set(key, key + ' ' + (name === 'RT' ? Math.round(n * 10) + '%' : Number(n).toFixed(1)));
-        }
-        // rex may mirror the audience score in rating without a ratingImage.
-        if (m.ratingImage || m.rating !== m.audienceRating) rating(m.ratingImage, m.rating, 'Rating');
-        rating(m.audienceRatingImage, m.audienceRating, 'Audience');
-        for (const r of m.Rating || []) rating(r.image, r.value, r.type || 'Rating');
-        for (const b of m.badges) found.set(b, b);
-        return [...found];
       }
       function paint(c, img, m, opts) {
         c.fillStyle = '#111216';
@@ -666,7 +566,7 @@
         c.drawImage(img, (1000 - w) / 2, (1500 - h) / 2, w, h);
         if (!opts) return;
         const labels = [
-          ...badges(m)
+          ...m.overlay.badges
             .filter(([key]) => !opts.skip.has(key))
             .map((pair) => pair[1]),
           ...opts.extra,
@@ -693,7 +593,7 @@
           c.textAlign = 'center';
           c.fillStyle = '#fff9ed';
           c.font = '900 100px system-ui';
-          const title = (m.parentTitle || m.title).toUpperCase(),
+          const title = m.overlay.title,
             words = title.split(/\s+/);
           let first = title,
             second = '';
@@ -710,7 +610,7 @@
               }
             }
           }
-          const sub = m.parentTitle ? m.title : m.year;
+          const sub = m.overlay.subtitle;
           const y = 1410 - offset - (sub ? 55 : 0);
           c.fillText(first, 500, y - (second ? 110 : 0), 900);
           if (second) c.fillText(second, 500, y, 900);

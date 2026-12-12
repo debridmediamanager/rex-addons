@@ -1,9 +1,10 @@
 # Writing an addon
 
-An addon is a folder with two files: `manifest.json`, which says what it is, and `main.js`, which
-says what it has and where each title plays from. rex-addons does the rest: it registers the
-addon with rex, sends rex the list, serves the bytes and keeps it all up to date. People install
-addons from a git repository, so sharing yours means putting it in one ([below](#a-repository-of-addons)).
+An addon needs two files. `manifest.json` describes it and `main.js` exports the
+functions for its role. A [poster editor](#poster-editors) works on existing titles.
+For a media source, `main.js` lists titles and says where each one plays from.
+rex-addons registers the source, sends rex the list, serves the bytes and keeps
+it up to date. Share your addon in a [Git repository](#a-repository-of-addons).
 
 You write plain JavaScript (an ES module). There's no npm and no build step, and your editor can
 still check it ([editor help](#editor-help)).
@@ -65,6 +66,7 @@ repository's list. rex-addons 0.1 doesn't know the field.
 | `0.10` | In an `{items}` answer: `warnings`, `restore` and `sync_again_in` ([what an answer can say](#what-an-answer-can-say)) | Not checked: an older rex-addons from 0.8 on ignores them |
 | `0.11` | `collections()` ([collections addons](#collections-addons)), `extra_for` extras and the manifest's `trash` | Installing refuses it: `this addon needs rex-addons 0.11 or newer`. The manifest's `trash` alone is not checked: an older rex-addons ignores it |
 | `0.12` | A `collections()` answer of `{collections, warnings, sync_again_in}` | An older rex-addons fails the sync: `collections() must return a list of collections` |
+| `0.14` | [Poster editors](#poster-editors) | Older hosts cannot load an editor-only addon |
 
 A setting's `help` needs no `host`: an older rex-addons doesn't show it.
 
@@ -715,6 +717,34 @@ const found = await addons.call("youtube", "findSong", { title: "...", artists: 
 
 Installing checks that `main.js` exports each function `exports` names. What the YouTube addon
 exports, and what each function returns: [The YouTube addon's exports](youtube.md).
+
+## Poster editors
+
+Set `"host": "0.14"` and implement all three functions on the default export.
+See the [Posters addon](../addons/posters/main.js) and
+[`PosterAddon` types](../types/rex-addons.d.ts). The host lists the capability as
+`posters`. An editor on its own has no feed, scheduled sync or playback URL.
+
+- `posterEditor(ctx)` returns the grouped presets, default style name, batch
+  limit (1–100) and available actions. Use an empty styles list for custom prompts
+  only. An empty batches list hides the batch controls.
+- `posterLayout(item, ctx)` returns a title, subtitle and badge pairs. Each
+  pair contains a stable key for saved layouts and the text to draw. The host
+  supplies title metadata and media labels, then draws your overlay on the canvas.
+- `posterPrompt({ style, restyle, item }, ctx)` returns the text for one
+  generation request. For original restyles, `item` is null. The host supplies
+  the reference image directly to the configured provider.
+
+Each callback runs in a fresh QuickJS runtime with standard JavaScript and JSON
+inputs only. No fetch, storage, logging, cross-addon calls, image bytes, file
+paths or owner credentials are available. Secret settings are masked. The host
+handles confirmations, provider requests, backups and writes. Addon code never
+runs in the browser.
+
+Run `rex-addons check addons/posters` to validate the exports and editor options.
+An enabled editor opens at `/posters?addon=<id>` on the local settings server.
+The [management API](../addons/posters/README.md#management-api) takes the same
+addon ID in the JSON body.
 
 ## Collections addons
 

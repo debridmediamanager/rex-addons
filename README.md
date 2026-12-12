@@ -8,7 +8,7 @@ Use the built-in host in [rex for Android](https://notes.debridmediamanager.com/
 or [zurg+rex](https://notes.debridmediamanager.com/zurg/guides/android/). You can also
 [run rex-addons on a computer](#running-it-yourself).
 
-[Addons](#addons-in-this-repository) · [Installation](#add-a-repository-install-an-addon) · [Posters](#posters) · [Docker](#in-docker-on-linux) · [Writing addons](#writing-addons)
+[Addons](#addons-in-this-repository) · [Installation](#add-a-repository-install-an-addon) · [Docker](#in-docker-on-linux) · [Writing addons](#writing-addons)
 
 ## Addons in this repository
 
@@ -18,6 +18,7 @@ Select an addon name to browse its files or **Setup** to read its guide.
 | --- | --- | --- |
 | <a name="internet-archives-settings"></a><a name="shows"></a>[Internet Archive](addons/internet-archive/) | Public domain films, plus movies and shows you pick on archive.org | [Setup](addons/internet-archive/README.md) |
 | [Local Files](addons/local-files/) | Movies and TV episodes from folders on your computer or NAS | [Setup](addons/local-files/README.md) |
+| [Posters](addons/posters/) | Custom artwork, AI restyles and badges for existing movies, shows and seasons | [Setup](addons/posters/README.md) |
 | [zurg 1.x](addons/zurg/) | Real-Debrid movies and TV episodes from a zurg 1.x server | [Setup](addons/zurg/README.md) |
 
 **Internet Archive** comes with the Android apps and Docker image. **Local Files** needs a
@@ -26,6 +27,16 @@ read-only helper on the computer with your videos.
 For Plex collections, music, live TV, subtitles and more, browse
 [rex-community-addons](https://github.com/debridmediamanager/rex-community-addons#addons-in-this-repository).
 Add that repository separately to install its addons.
+
+<details>
+<summary>Preview the Posters addon in Plex Web</summary>
+
+![Sintel with a moonlit paper theatre poster in Plex Web](docs/images/posters/paper-theatre.webp)
+
+[Compare all four posters and try the custom prompt](addons/posters/README.md#poster-styles-in-plex).
+AI adaptation of the *Sintel* poster. © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
+
+</details>
 
 ## Add a repository, install an addon
 
@@ -38,8 +49,11 @@ Add that repository separately to install its addons.
 2. Under **Repositories**, select **Addons** next to this repository. Choose **Install** under the addon you want and review the websites it can reach.
 3. Open the addon's **Settings** and follow its setup guide above. Titles appear in Plex as rex-addons checks them.
 
-On a computer, use the [installation commands](#running-it-yourself) below.
-The [settings page](http://127.0.0.1:32410/) lets you configure installed addons.
+On a computer, open [Settings](http://127.0.0.1:32410/) and expand **Install an addon**.
+Choose **Add or refresh the official repository**, then **Install** beside the addon.
+You can also use the [installation commands](#running-it-yourself) below.
+[Posters](addons/posters/README.md) needs the server owner's token on a computer
+running rex-addons 0.14.0 or later.
 
 <details>
 <summary>Other repositories and updates</summary>
@@ -51,20 +65,6 @@ rex-addons checks repositories once a day. You can also refresh one yourself.
 Installing an offered update keeps your settings.
 
 </details>
-
-## Posters
-
-Open **Posters** in the [local settings page](http://127.0.0.1:32410/) to edit movies, shows
-and seasons from any source. Start with the current poster, upload your own or generate an
-illustration. Restyle the original in anime, classic Disney or your own style. Preview ratings
-and format badges, apply a style to a collection or restore the original.
-[Enable Posters](docs/posters.md) with the server owner's token on rex-addons 0.13.1
-or newer. AI is optional.
-
-![Plex Web showing Sintel with a moonlit paper theatre poster](docs/images/posters/paper-theatre.webp)
-
-[Compare the original, Anime, Classic Disney and this custom prompt in Plex](docs/posters.md#poster-styles-in-plex).
-AI adaptation of the *Sintel* poster. © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
 
 ## Running it yourself
 
@@ -126,7 +126,7 @@ services:
     volumes:
       - ./rex:/config
   rex-addons:
-    image: ghcr.io/debridmediamanager/rex-addons:0.13.1
+    image: ghcr.io/debridmediamanager/rex-addons:0.14.0
     restart: unless-stopped
     network_mode: host
     volumes:

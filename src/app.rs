@@ -56,9 +56,10 @@ static SIGN_INS: AtomicU64 = AtomicU64::new(0);
 /// Each addon's answers (`Addon::answers`) get the next number, never one an addon had before.
 static ANSWERS: AtomicU64 = AtomicU64::new(0);
 /// What an addon does, by what its main.js exports, each group all of its functions or none:
-/// titles to list and play, subtitles to find and fetch or translate, and collections to curate.
-const GROUPS: [(&str, &[&str]); 4] = [("content", &["items", "open"]), ("subtitles", &["subtitles", "subtitle"]),
-    ("translate", &["translate"]), ("collections", &["collections"])];
+/// titles to list and play, subtitles to find and fetch or translate, and collections to curate, or an owner-operated poster editor.
+const GROUPS: [(&str, &[&str]); 5] = [("content", &["items", "open"]), ("subtitles", &["subtitles", "subtitle"]),
+    ("translate", &["translate"]), ("collections", &["collections"]),
+    ("posters", &["posterEditor", "posterLayout", "posterPrompt"])];
 
 /// The groups whole among the functions exported.
 fn provides(found: &[String]) -> Vec<String> {
@@ -231,6 +232,11 @@ pub struct Addon {
 impl Addon {
     pub fn provides(&self, group: &str) -> bool {
         self.provides.iter().any(|g| g == group)
+    }
+
+    /// Editors run on owner requests. They have no feed or scheduled sync of their own.
+    pub fn editor_only(&self) -> bool {
+        self.provides.len() == 1 && self.provides("posters")
     }
 
     pub fn status(&self) -> Json {
@@ -425,6 +431,11 @@ impl App {
         let manifest = Manifest::parse(raw)?;
         manifest.check_host()?;
         let provides = provides(&self.loads(&manifest, source)?);
+        if let Some(old) = self.addons.lock().unwrap().get(&manifest.id) {
+            if !old.editor_only() && provides == ["posters"] {
+                return Err("remove the old source before replacing it with a poster editor".into());
+            }
+        }
         let path = dir(self, &manifest.id);
         std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
         write_atomic(&path.join("main.js"), source.as_bytes()).map_err(|e| e.to_string())?;
@@ -493,7 +504,7 @@ impl App {
             }
         }
         if !GROUPS.iter().any(|(_, names)| has(names[0])) {
-            return Err("main.js: main.js must export items() and open(), subtitles() and subtitle(), translate(), or collections()".into());
+            return Err("main.js: main.js must export items() and open(), subtitles() and subtitle(), translate(), collections(), or posterEditor(), posterLayout() and posterPrompt()".into());
         }
         if let Some(absent) = needed.iter().find(|name| !has(name)) {
             return Err(missing(absent));
@@ -504,11 +515,9 @@ impl App {
     /// Removes an addon and, through rex's two-step delete, its source and everything it pushed.
     pub fn remove(&self, id: &str) -> Result<Json, String> {
         // Out of the map first: a sync still running sees it gone before its next call to rex.
-        if self.addons.lock().unwrap().remove(id).is_none() {
-            return Err("no such addon".into());
-        }
+        let removed = self.addons.lock().unwrap().remove(id).ok_or("no such addon")?;
         RECENT.lock().unwrap().remove(id);
-        let rex = self.delete_source(id);
+        let rex = if removed.editor_only() { Ok(0) } else { self.delete_source(id) };
         std::fs::remove_dir_all(dir(self, id)).map_err(|e| e.to_string())?;
         self.set_removed(id, true);
         log(id, "removed");
@@ -675,7 +684,7 @@ impl App {
     pub fn start_sync(self: &Arc<Self>, id: &str, force: bool, reason: &'static str) -> bool {
         {
             let mut addons = self.addons.lock().unwrap();
-            let Some(addon) = addons.get_mut(id).filter(|a| a.manifest.retired().is_none()) else { return false };
+            let Some(addon) = addons.get_mut(id).filter(|a| !a.editor_only() && a.manifest.retired().is_none()) else { return false };
             addon.force |= force;
             if addon.syncing {
                 if addon.again != Some(DEPENDENCY_READY) {
@@ -696,7 +705,7 @@ impl App {
         addons
             .values()
             // One waiting to be signed in is synced by the sign-in.
-            .filter(|a| a.enabled && !a.syncing && a.signed_in() && a.manifest.retired().is_none())
+            .filter(|a| a.enabled && !a.editor_only() && !a.syncing && a.signed_in() && a.manifest.retired().is_none())
             .filter_map(|a| {
                 let reason = match (a.error.is_some(), a.attempted, a.last_sync) {
                     (true, Some(at), _) => (at.elapsed() >= a.retry).then_some("retry"),
@@ -972,7 +981,7 @@ impl App {
     /// may be hours away and until it nothing plays. `false` while rex does not answer.
     pub fn reregister(&self) -> bool {
         let synced: Vec<(String, Arc<Manifest>, Vec<String>)> = self.addons.lock().unwrap().values()
-            .filter(|a| a.enabled && a.last_sync.is_some() && a.manifest.retired().is_none())
+            .filter(|a| a.enabled && !a.editor_only() && a.last_sync.is_some() && a.manifest.retired().is_none())
             .map(|a| (a.manifest.id.clone(), a.manifest.clone(), a.provides.clone()))
             .collect();
         if synced.is_empty() {

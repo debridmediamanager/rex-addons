@@ -293,6 +293,17 @@ const PRELUDE: &str = r#"
 /// `default[method](...args)` in a fresh runtime, its promise driven to the end, as JSON. An
 /// empty `method` only loads the module and answers which of the functions `args` names it exports.
 pub fn call(env: &Env, method: &str, args: &[Json], limits: Limits) -> Result<Json, String> {
+    run(env.source, Some(env), method, args, limits)
+}
+
+/// Owner-facing editors process private metadata. Give them only JSON and
+/// standard JavaScript, even if the same addon has network access for its feed.
+pub fn pure(source: &str, method: &str, args: &[Json]) -> Result<Json, String> {
+    let limits = Limits { memory: 16 << 20, cpu: Duration::from_secs(1), wall: Duration::from_secs(2) };
+    run(source, None, method, args, limits)
+}
+
+fn run(source: &str, env: Option<&Env>, method: &str, args: &[Json], limits: Limits) -> Result<Json, String> {
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
     runtime.set_memory_limit(limits.memory);
     // Calls run on the host's request threads, whose stacks are small.
@@ -318,8 +329,10 @@ pub fn call(env: &Env, method: &str, args: &[Json], limits: Limits) -> Result<Js
     let context = Context::full(&runtime).map_err(|e| e.to_string())?;
     let result = context.with(|ctx| -> Result<Json, String> {
         let caught = |error: rquickjs::Error| describe(&ctx, error);
-        install(&ctx, env, waited.clone(), start + limits.wall, limits.wall).map_err(caught)?;
-        let module = Module::declare(ctx.clone(), "main.js", env.source).map_err(caught)?;
+        if let Some(env) = env {
+            install(&ctx, env, waited.clone(), start + limits.wall, limits.wall).map_err(caught)?;
+        }
+        let module = Module::declare(ctx.clone(), "main.js", source).map_err(caught)?;
         let (module, loaded) = module.eval().map_err(caught)?;
         loaded.finish::<()>().map_err(caught)?;
         let exported: Value = module.get("default").map_err(caught)?;
@@ -357,7 +370,7 @@ pub fn call(env: &Env, method: &str, args: &[Json], limits: Limits) -> Result<Js
             None => Ok(Json::Null),
         }
     });
-    env.storage.flush();
+    if let Some(env) = env { env.storage.flush(); }
     match stopped.get() {
         Some("wall") => Err(format!("{method}() took longer than {} s", limits.wall.as_secs())),
         Some(_) => Err(format!("{method}() ran JavaScript for longer than {} s", limits.cpu.as_secs())),

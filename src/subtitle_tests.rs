@@ -66,6 +66,7 @@ fn installing_takes_any_whole_group_of_functions() {
     let data = data("groups");
     let app = App::new(data.clone(), "http://127.0.0.1:9".into(), "127.0.0.1:9".parse().unwrap(), None, None);
     for (id, source, provides) in [
+        ("gallery", "export default { posterEditor() {}, posterLayout() {}, posterPrompt() {} };", json!(["posters"])),
         ("finds", "export default { subtitles() {}, subtitle() {} };", json!(["subtitles"])),
         ("translates", "export default { translate() {} };", json!(["translate"])),
         ("all", "export default { items() {}, open() {}, subtitles() {}, subtitle() {}, translate() {}, collections() {} };", json!(["content", "subtitles", "translate", "collections"])),
@@ -76,11 +77,13 @@ fn installing_takes_any_whole_group_of_functions() {
         assert_eq!(app.status(id).unwrap()["provides"], provides, "{id}");
     }
     for (source, error) in [
+        ("export default { posterEditor() {} };", "main.js exports no posterLayout()"),
+        ("export default { posterEditor() {}, posterLayout() {} };", "main.js exports no posterPrompt()"),
         ("export default { subtitles() {} };", "main.js exports no subtitle()"),
         ("export default { subtitle() {}, translate() {} };", "main.js exports no subtitles()"),
         ("export default { items() {}, open() {}, subtitles() {} };", "main.js exports no subtitle()"),
         ("export default { open() {}, translate() {} };", "main.js exports no items()"),
-        ("export default { search() {} };", "main.js must export items() and open(), subtitles() and subtitle(), translate(), or collections()"),
+        ("export default { search() {} };", "main.js must export items() and open(), subtitles() and subtitle(), translate(), collections(), or posterEditor(), posterLayout() and posterPrompt()"),
     ] {
         assert_eq!(app.install(&manifest("half"), source, None).unwrap_err(), format!("main.js: {error}"), "{source}");
     }
@@ -91,6 +94,10 @@ fn installing_takes_any_whole_group_of_functions() {
     // An update that drops a group drops it from what the addon does.
     app.install(&manifest("all"), "export default { subtitles() {}, subtitle() {} };", None).unwrap();
     let again = App::new(data.clone(), "http://127.0.0.1:9".into(), "127.0.0.1:9".parse().unwrap(), None, None);
+    assert!(!again.start_sync("gallery", false, "manual"));
+    assert!(!again.due().iter().any(|(id, _)| id == "gallery"));
+    assert_eq!(again.status("gallery").unwrap()["provides"], json!(["posters"]));
+    assert_eq!(again.remove("gallery").unwrap()["rex_removed"], 0);
     for (id, provides) in [("finds", json!(["subtitles"])), ("translates", json!(["translate"])), ("all", json!(["subtitles"])), ("curates", json!(["collections"])), ("titles", json!(["content"]))] {
         assert_eq!(again.status(id).unwrap()["provides"], provides, "{id}");
     }

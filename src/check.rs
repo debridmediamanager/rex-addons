@@ -182,10 +182,18 @@ fn check(folder: &Path, config: Option<&str>, open: Option<&str>, ffprobe: Optio
         return true;
     }
     app::mask_secrets(&id, manifest.secrets(&config));
+    let editor = names.iter().any(|name| name == "posterEditor");
+    if editor {
+        match crate::posters::definition(&source, app::call_ctx(&manifest, &manifest.masked(&config))) {
+            Ok(def) => ok(&format!("posterEditor() offers {} styles", def["styles"].as_array().unwrap().len())),
+            Err(error) => return fail(&format!("posterEditor(): {error}")),
+        }
+    }
     if !names.iter().any(|name| name == "items") {
         if names.iter().any(|name| name == "collections") {
             return check_collections(&app, &id, &manifest, &config, &source, data, temp);
         }
+        if editor { return false; }
         note("it has no titles (no items() and open()), and check tries titles only: try its subtitles through a running rex-addons (docs/writing-addons.md#subtitle-addons)");
         return false;
     }

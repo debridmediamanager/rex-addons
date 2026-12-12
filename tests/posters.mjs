@@ -10,7 +10,15 @@ vm.runInContext(script.slice(0, script.lastIndexOf('task(init)')), context);
 // Rating fields of Tears of Steel from rex tests/catalog_ui.json. The top-level rating repeats
 // the only known audience score. Nothing here gives us a second, critic score.
 const movie = JSON.parse(read('fixtures/poster-rating.json'));
-assert.equal(JSON.stringify(context.badges({ ...movie, badges: [] })), '[["TMDb","TMDb 5.7"]]');
+const addon = vm.runInNewContext(read('../addons/posters/main.js').replace('export default {', '({').replace(/};\s*$/, '})'));
+const manifest = JSON.parse(read('../addons/posters/manifest.json'));
+const config = Object.fromEntries(manifest.config.map(f => [f.key, f.default]));
+const editor = addon.posterEditor({ config });
+assert.deepEqual(Array.from(editor.styles, s => s.name), manifest.config[0].options.slice(0, -1).map(o => o.value));
+assert.equal(editor.defaultStyle, 'Cinematic');
+assert.equal(editor.limit, 5);
+assert.equal(addon.posterLayout({ ...movie, title:'Film', badges:['ENG'] }, { config: { ratings: false, formats: false } }).badges.length, 0);
+assert.equal(JSON.stringify(addon.posterLayout({ ...movie, title:'Film', badges:[] }, { config }).badges), '[["TMDb","TMDb 5.7"]]');
 
 // The preview reference option left on from a previous title should not send empty image bytes.
 vm.runInContext(

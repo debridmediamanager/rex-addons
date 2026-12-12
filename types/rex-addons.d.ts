@@ -1,4 +1,4 @@
-// What an addon's main.js can use inside rex-addons 0.10, for your editor: autocomplete and, with
+// What an addon's main.js can use inside rex-addons 0.14, for your editor: autocomplete and, with
 // `// @ts-check` at the top of main.js, a warning where code uses something that isn't there.
 // Plain JavaScript (ES2022) plus the globals below, and nothing else: no DOM, no Node, no timers.
 // The guide: https://github.com/debridmediamanager/rex-addons/blob/main/docs/writing-addons.md
@@ -100,6 +100,39 @@ interface SubtitleCandidate {
  * `name` picks a file in an archive; `season` and `episode` pick an episode's in a season's.
  */
 type SubtitleFile = ({ url: string; headers?: Record<string, string> } | { text: string }) & { name?: string; season?: number; episode?: number };
+
+/** A poster editor supplies data to the local UI. Its callbacks have no host bindings. */
+interface PosterAddon<Config = AddonConfig> {
+  posterEditor(ctx: AddonContext<Config>): Awaitable<{
+    styles: { name: string; group: string; prompt: string }[];
+    defaultStyle: string;
+    limit: number;
+    batches: { action: "refresh" | "decorate" | "missing" | "all"; label: string }[];
+  }>;
+  posterLayout(item: PosterItem, ctx: AddonContext<Config>): Awaitable<{
+    title: string;
+    subtitle: string;
+    badges: [string, string][];
+  }>;
+  posterPrompt(request: { style: string } & (
+    { restyle: true; item: null } | { restyle: false; item: PosterItem }
+  ), ctx: AddonContext<Config>): Awaitable<string>;
+}
+
+interface PosterItem {
+  title: string;
+  parentTitle?: string;
+  year?: number;
+  type: "movie" | "show" | "season";
+  summary?: string;
+  Genre?: { tag: string }[];
+  rating?: number;
+  ratingImage?: string;
+  audienceRating?: number;
+  audienceRatingImage?: string;
+  Rating?: { image?: string; type?: string; value: number }[];
+  badges: string[];
+}
 
 /** What `translate()` gets: lines to translate, and the lines around them to read for sense. */
 interface TranslateBatch {

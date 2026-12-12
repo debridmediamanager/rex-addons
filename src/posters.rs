@@ -1,9 +1,14 @@
 //! Owner-only poster operations. The sandbox never gets a Plex or image provider token.
 //! Keep clean artwork separate from the rendered upload so overlays never compound.
-use crate::{addons::write_atomic, app::App};
+use crate::{
+    addons::write_atomic,
+    app::{self, App},
+    sandbox,
+};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ring::digest::{digest, SHA256};
 use serde_json::{json, Value as J};
+use std::sync::Arc;
 use std::{env, fs, io::Read, path::Path, sync::Mutex, time::Duration};
 
 type Result<T> = std::result::Result<T, (u16, String)>;
@@ -87,8 +92,93 @@ fn parse(bytes: &[u8]) -> Result<J> {
     serde_json::from_slice(bytes).map_err(|_| (502, "Unexpected JSON response".into()))
 }
 
+/// The management request selects an installed editor. Never run addon code in
+/// the browser, pass an image or credential into QuickJS, or grant a write API.
+struct Editor {
+    source: Arc<String>,
+    ctx: J,
+}
+
+fn bounded(value: &J, max: usize) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty() && s.len() <= max)
+}
+
+pub fn definition(source: &str, ctx: J) -> std::result::Result<J, String> {
+    let def = sandbox::pure(source, "posterEditor", &[ctx])?;
+    let styles = rows(&def["styles"]);
+    let batches = rows(&def["batches"]);
+    if !def["styles"].is_array()
+        || styles.len() > 100
+        || styles.iter().any(|s| {
+            !bounded(&s["name"], 100) || !bounded(&s["group"], 100) || !bounded(&s["prompt"], 1500)
+        })
+        || !def["batches"].is_array()
+        || batches.len() > 4
+        || batches.iter().any(|b| {
+            !matches!(
+                strval(&b["action"]),
+                "refresh" | "decorate" | "missing" | "all"
+            ) || !bounded(&b["label"], 100)
+        })
+        || !def["limit"]
+            .as_u64()
+            .is_some_and(|n| (1..=100).contains(&n))
+        || !bounded(&def["defaultStyle"], 100)
+    {
+        return Err("Invalid posterEditor() styles, batches or limit".into());
+    }
+    Ok(def)
+}
+
+impl Editor {
+    fn installed(app: &App, id: &str) -> Result<Self> {
+        let addons = app.addons.lock().unwrap();
+        let a = addons
+            .get(id)
+            .filter(|a| a.provides("posters"))
+            .ok_or((404, "Install a poster addon in rex-addons first.".into()))?;
+        if !a.enabled || a.manifest.retired().is_some() {
+            return Err((409, "Enable or update the poster addon first.".into()));
+        }
+        if let Some(label) = a.manifest.missing(&a.config).first() {
+            return Err((409, format!("Set {label} in addon settings first.")));
+        }
+        Ok(Self {
+            source: a.source.clone(),
+            ctx: app::call_ctx(&a.manifest, &a.manifest.masked(&a.config)),
+        })
+    }
+
+    fn call(&self, method: &str, arg: J) -> Result<J> {
+        sandbox::pure(&self.source, method, &[arg, self.ctx.clone()])
+            .map_err(|_| (422, format!("The poster addon failed in {method}()")))
+    }
+
+    fn layout(&self, item: &J) -> Result<J> {
+        let layout = self.call("posterLayout", item.clone())?;
+        let labels = rows(&layout["badges"]);
+        if !layout["title"].is_string()
+            || !layout["subtitle"].is_string()
+            || !layout["badges"].is_array()
+            || labels.len() > 256
+            || labels
+                .iter()
+                .any(|l| rows(l).len() != 2 || !bounded(&l[0], 256) || !bounded(&l[1], 256))
+        {
+            return Err((
+                422,
+                "Invalid posterLayout() title, subtitle or badges".into(),
+            ));
+        }
+        Ok(layout)
+    }
+}
+
 struct Rex<'a> {
     app: &'a App,
+    editor: Editor,
     token: String,
     agent: ureq::Agent,
 }
@@ -176,7 +266,7 @@ impl Rex<'_> {
     }
     fn metadata(&self, key: &str) -> Result<J> {
         let data = self.get(&format!("/library/metadata/{key}"))?;
-        let mut m = data["Metadata"][0].clone();
+        let m = &data["Metadata"][0];
         if !matches!(strval(&m["type"]), "movie" | "show" | "season") || m["ratingKey"] != key {
             return Err((404, "Choose a movie, show or season".into()));
         }
@@ -198,11 +288,11 @@ impl Rex<'_> {
             "Genre",
             "editionTitle",
         ] {
-            if let Some(value) = m.get_mut(name) {
-                info[name] = value.take();
+            if let Some(value) = m.get(name) {
+                info[name] = value.clone();
             }
         }
-        info["badges"] = json!(badges(&m));
+        info["badges"] = json!(badges(m));
         info["missing"] = json!(strval(&m["thumb"]).is_empty());
         info["locked"] = json!(rows(&m["Field"])
             .iter()
@@ -270,6 +360,7 @@ impl Rex<'_> {
             json!(B64.encode(&bytes))
         };
         if action == "item" {
+            m["overlay"] = self.editor.layout(&m)?;
             m["revision"] = json!(revision);
             m["managed"] = json!(managed);
             m["protected"] = json!(protected);
@@ -411,7 +502,7 @@ fn provider() -> Option<(&'static str, String)> {
         })
     }
 }
-fn generate(root: &Path, m: &J, b: &J) -> Result<J> {
+fn generate(editor: &Editor, root: &Path, m: &J, b: &J) -> Result<J> {
     let (name, model) = provider().ok_or((
         400,
         "Configure REX_POSTERS_SD_URL or REX_POSTERS_OPENAI_KEY".into(),
@@ -429,28 +520,17 @@ fn generate(root: &Path, m: &J, b: &J) -> Result<J> {
     if restyle && reference.is_none() {
         return Err((400, "Restyling needs a reference poster".into()));
     }
-    let genres = rows(&m["Genre"])
-        .iter()
-        .map(|g| strval(&g["tag"]))
-        .collect::<Vec<_>>()
-        .join(", ");
-    // Put the style and composition first for providers with short text encoders.
-    // The edit instructions also separate restyles from the ordinary reference cache.
-    let prompt = if restyle {
-        format!(
-            "Restyle the supplied poster as {style}. Keep its composition, subjects, faces, poses, \
-             costumes, framing and setting recognizable. Remove lettering, credits, badges and logos. \
-             Portrait 2:3. Leave space below for the title."
-        )
-    } else {
-        format!(
-            "Vertical 2:3 poster illustration, {style}. {} {} {}. No text or logos. Leave lower quarter open. {genres}. {}",
-            strval(&m["parentTitle"]),
-            strval(&m["title"]),
-            m["year"].as_u64().map(|y| y.to_string()).unwrap_or_default(),
-            strval(&m["summary"]).chars().take(900).collect::<String>()
-        )
-    };
+    // Restyles do not send library details. The addon chooses the prompt,
+    // the owner chooses the reference, and only the host chooses a provider.
+    let item = if restyle { J::Null } else { m.clone() };
+    let prompt = editor.call(
+        "posterPrompt",
+        json!({"item": item, "style": style, "restyle": restyle}),
+    )?;
+    if !bounded(&prompt, 12000) {
+        return Err((422, "Invalid posterPrompt() text".into()));
+    }
+    let prompt = strval(&prompt);
     let variant = b["variant"].as_u64().unwrap_or(0);
     let key = hash(json!([name, model, prompt, variant, reference.as_ref().map(hash)]).to_string());
     let file = root.join(format!("{key}.image"));
@@ -551,8 +631,10 @@ fn openai(
 }
 
 pub fn handle(app: &App, action: &str, b: J) -> Result<J> {
+    let editor = Editor::installed(app, b["addon"].as_str().unwrap_or("posters"))?;
     let rex = Rex {
         app,
+        editor,
         token: setting("REX_POSTERS_TOKEN").ok_or((
             403,
             "Set REX_POSTERS_TOKEN to the rex owner's token and restart rex-addons.".into(),
@@ -563,13 +645,18 @@ pub fn handle(app: &App, action: &str, b: J) -> Result<J> {
             .build(),
     };
     if action == "browse" {
-        return rex.browse(&b);
+        let mut result = rex.browse(&b)?;
+        if b["section"].is_null() && b["collection"].is_null() && b["show"].is_null() {
+            result["editor"] = definition(&rex.editor.source, rex.editor.ctx)
+                .map_err(|_| (422, "Invalid poster editor configuration".into()))?;
+        }
+        return Ok(result);
     }
     let key = id(&b["id"])?;
     let root = app.data.join("posters");
     fs::create_dir_all(&root).map_err(disk)?;
     match action {
-        "generate" => generate(&root, &rex.metadata(key)?, &b),
+        "generate" => generate(&rex.editor, &root, &rex.metadata(key)?, &b),
         "item" | "apply" | "restore" => {
             let _guard = WRITE
                 .lock()
@@ -631,6 +718,25 @@ mod tests {
         }
         client.join().unwrap();
     }
+    #[test]
+    fn editors_run_without_host_bindings_and_return_data_only() {
+        let source = r#"export default {
+            posterEditor(ctx) {
+                if ([typeof fetch, typeof storage, typeof addons, typeof console, typeof ffprobe]
+                    .some(t => t !== 'undefined')) throw Error('host binding');
+                return {styles:[],defaultStyle:'Custom prompt', batches:[],limit:ctx.limit};
+            },
+            posterLayout() { return { title:"Film", subtitle:"", badges:[["broken"]] }; }
+        }"#;
+        assert!(definition(source, json!({"limit":5})).is_ok());
+        assert!(definition(source, json!({"limit":101})).is_err());
+        let editor = Editor {
+            source: Arc::new(source.into()),
+            ctx: J::Null,
+        };
+        assert_eq!(editor.layout(&J::Null).unwrap_err().0, 422);
+    }
+
     #[test]
     fn only_observed_badges() {
         let m = json!({"editionTitle":"Extended","Media":[{"videoResolution":"4k","Part":[{"Stream":[

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -34,6 +35,26 @@ def call(url, headers, body=None, method=None, status=200):
 
 def api(action, status=200, **args):
     return json.loads(call(host + '/api/posters/' + action, auth, json.dumps(args).encode(), status=status))
+
+
+def manage(path, method='GET', status=200, **args):
+    body = json.dumps(args).encode() if args else None
+    return json.loads(call(host + '/api/' + path, auth, body, method, status))
+
+
+def repository(data):
+    # A cached checkout lets us install the exact revision under test before it is published.
+    folder = data / 'repos/official/addons/posters'
+    shutil.copytree(Path(__file__).resolve().parents[1] / 'addons/posters', folder)
+    addon = json.loads((folder / 'manifest.json').read_text())
+    repo = dict(id='official', name='Official', url='https://example.org/repo',
+                commit='fixture', last_fetch=int(time.time()), addons=[dict(addon, dir='addons/posters')])
+    (data / 'repos.json').write_text(json.dumps(dict(repos=[repo])))
+
+
+def install(status=201):
+    addon = manage('addons', 'POST', status, repo='official', addon='posters')
+    assert addon['provides'] == ['posters'] and addon['enabled'] and not addon['last_sync']
 
 
 def picture(color):
@@ -102,13 +123,27 @@ def run(stack, root):
     path = rex + '/library/metadata/101'
     call(path + '/posters', plex, original)
     ai = 'http://127.0.0.1:' + str(server.server_port)
+    repository(root / 'data')
     start(stack, host + '/', os.environ['REX_ADDONS_BIN'], '--listen', host.split('//')[1],
           '--rex', rex, '--data', root / 'data', REX_POSTERS_TOKEN=owner,
           REX_ADDONS_TOKEN=admin, REX_POSTERS_SD_URL=ai)
     call(host + '/api/posters/browse', {}, b'{}', status=401)
     call(host + '/api/posters/browse', dict(auth, Origin='https://example.org'), b'{}', status=403)
     assert b'Posters' in call(host + '/posters', {})
-    assert api('browse')['items'][0]['title'] == 'Movies'
+    api('browse', 404)
+    install()
+    api('browse', 404, addon='unknown')
+    manage('addons/posters/sync', 'POST', 409)
+    manage('addons/posters/enabled', 'POST', enabled=False)
+    api('browse', 409)
+    manage('addons/posters/enabled', 'POST', enabled=True)
+    browse = api('browse')
+    assert browse['items'][0]['title'] == 'Movies'
+    assert len(browse['editor']['styles']) == 23
+    assert browse['editor']['defaultStyle'] == 'Cinematic'
+    manage('addons/posters/config', 'PUT', style='Anime')
+    install(200)
+    assert api('browse')['editor']['defaultStyle'] == 'Anime'
     assert len(api('browse', section='1')['items']) == 2
     assert api('browse', show='103')['items'][0]['id'] == '104'
     query = urlencode(dict(type=1, title='Classics', smart=0, sectionId=1,
@@ -120,7 +155,7 @@ def run(stack, root):
     api('item', 400, id='../identity')
     item = api('item', id='101')
     assert item['protected'] and item['original'] == encode(original)
-    assert item['rating'] == 8.2
+    assert item['rating'] == 8.2 and ['IMDb', 'IMDb 8.2'] in item['overlay']['badges']
     args = dict(id='101', style='ink', variant=0)
     assert api('generate', **args)['image'] == encode(generated)
     assert api('generate', **args)['cached'] and len(requests) == 1
@@ -147,6 +182,11 @@ def run(stack, root):
     current = api('item', id='101')
     assert current['managed'] and current['base'] == encode(generated)
     assert current['layout'] == apply['layout']
+    assert manage('addons/posters', 'DELETE')['removed']
+    api('restore', 404, id='101', expected=current['revision'])
+    assert call(path + '/poster', plex) == edited
+    install()
+    assert api('item', id='101')['layout'] == apply['layout']
     # Recover the original even if the host shut down after POST and before the rename.
     record, = (root / 'data/posters').glob('*.json')
     record.rename(record.with_suffix('.pending'))

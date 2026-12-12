@@ -27,6 +27,8 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .spread { justify-content: space-between; }
+  summary { cursor: pointer; font-weight: 600; }
+  a { color:var(--accent); }
   button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 6px 14px; cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
   button:disabled { opacity: .5; cursor: default; }
@@ -52,7 +54,7 @@
 </head>
 <body>
 <main>
-  <div class="row spread"><h1>rex-addons</h1><a style="color:var(--accent)" href="/posters">Posters →</a></div>
+  <h1>rex-addons</h1>
   <div id="host" class="muted">Loading…</div>
   <div id="token" class="card" hidden>
     <label class="field" for="token-input">API token
@@ -62,6 +64,12 @@
     <div class="actions"><button class="primary" id="token-save">Use this token</button></div>
   </div>
   <div id="addons"></div>
+  <details class="card" id="catalog" hidden>
+    <summary>Install an addon</summary>
+    <button class="actions" id="official">Add or refresh the official repository</button>
+    <div id="catalog-message" role="status"></div>
+    <div id="available"></div>
+  </details>
 </main>
 <script>
 "use strict";
@@ -189,7 +197,7 @@ async function settings(id, into, done) {
     try {
       await api("PUT", `addons/${encodeURIComponent(id)}/config`, body);
       message.className = "message good";
-      message.textContent = "Saved. It is syncing now; new titles show in Plex once that sync ends, which can take several minutes.";
+      message.textContent = isEditorOnly(addon) ? "Saved. Reopen the editor to use these settings." : "Saved. It is syncing now; new titles show in Plex once that sync ends, which can take several minutes.";
       done();
     } catch (error) {
       message.className = "message bad";
@@ -213,11 +221,14 @@ async function settings(id, into, done) {
 // whose repository moved) any that offers it, as the API's repository listing says.
 let offers = {};
 
+const isEditorOnly = addon => addon.provides?.length === 1 && addon.provides[0] === "posters";
+
 function card(addon) {
   const id = addon.id;
   if (!bodies.has(id)) bodies.set(id, $("div"));
   const body = bodies.get(id);
-  const state = addon.state === "syncing" ? $("span", {}, "Syncing…")
+  const state = isEditorOnly(addon) ? $("span", { class: "muted" }, addon.description)
+    : addon.state === "syncing" ? $("span", {}, "Syncing…")
     : addon.state === "error" ? $("span", { class: "bad" }, addon.error || "the last sync failed")
     : $("span", {}, `${addon.items + (addon.held || 0)} titles · synced ${ago(addon.last_sync)}`);
   const note = $("div", { class: "message", role: "status" });
@@ -246,10 +257,24 @@ function card(addon) {
       $("div", { class: "row" },
         addon.enabled && addon.provides && addon.provides.includes("content")
           ? act("Sync now", async () => { await api("POST", `addons/${encodeURIComponent(id)}/sync`, {}); watch(); }) : null,
+        addon.enabled && addon.provides?.includes("posters")
+          ? $("a", { href: "/posters?addon=" + encodeURIComponent(id) }, "Open editor") : null,
         toggle),
     ),
     $("div", { class: "message" }, state),
     warnings,
+    isEditorOnly(addon) ? $("div", { class: "row actions" },
+      act(addon.enabled ? "Disable" : "Enable", async () => {
+        await api("POST", "addons/" + id + "/enabled", { enabled: !addon.enabled });
+        await load();
+      }),
+      act("Remove", async () => {
+        if (!confirm("Remove " + addon.name + " and its settings? Plex artwork and backups will stay.")) return;
+        await api("DELETE", "addons/" + id);
+        bodies.delete(id);
+        open.delete(id);
+        await load();
+      })) : null,
     offers[id] ? $("div", { class: "row actions" },
       $("span", {}, `Version ${offers[id].version} is available.`),
       act("Update", async () => {
@@ -268,6 +293,46 @@ function card(addon) {
   );
 }
 
+const catalog = document.getElementById("catalog");
+const message = document.getElementById("catalog-message");
+async function installAction(button, fn) {
+  button.disabled = true;
+  message.textContent = "Working…";
+  try {
+    await fn();
+    message.textContent = "";
+    await load();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally { button.disabled = false; }
+}
+document.getElementById("official").onclick = event => installAction(event.target, () =>
+  api("POST", "repos", { url: "https://github.com/debridmediamanager/rex-addons" }));
+
+function available(repos) {
+  const sections = [];
+  for (const repo of repos) {
+    const choices = (repo.addons || []).filter(a => !a.installed_version && a.compatible);
+    if (!choices.length) continue;
+    sections.push($("div", { class: "actions muted" }, repo.url));
+    for (const a of choices) {
+      const install = $("button", { type: "button", class: "primary", onclick: event => {
+        const reach = a.hosts.length ? "Allowed websites: " + a.hosts.join(", ") : "No websites requested.";
+        if (!confirm("Install " + a.name + " from " + repo.url + "? " + reach)) return;
+        installAction(event.target, async () => {
+          await api("POST", "addons", { repo: repo.id, addon: a.id });
+          watch();
+        });
+      } }, "Install");
+      sections.push($("section", { class: "card", "aria-label": a.name },
+        $("div", { class: "row spread" }, $("strong", {}, a.name), install),
+        $("div", { class: "help" }, a.description)));
+    }
+  }
+  document.getElementById("available").replaceChildren(...sections);
+  catalog.hidden = false;
+}
+
 let shown = "";
 async function load() {
   let status;
@@ -283,6 +348,7 @@ async function load() {
   );
   try {
     const repos = await api("GET", "repos");
+    available(repos);
     offers = {};
     for (const repo of repos) for (const offered of repo.addons || []) {
       const installed = status.addons.find((addon) => addon.id === offered.id);

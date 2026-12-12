@@ -5,8 +5,9 @@ builds it for this machine; `./build-android.sh` builds `target/android/<abi>/li
 for arm64-v8a, armeabi-v7a and x86_64 with the Android NDK (`ABIS=` and `OUT=` narrow and move
 that).
 
-The [Posters editor and API](posters.md) live in the host. A JavaScript addon cannot use
-the editor's rex owner token or AI key.
+[Posters](../addons/posters/README.md) is an installable addon. The host serves
+the [editor API](../addons/posters/README.md#management-api) and keeps the rex
+owner token and AI key private.
 
 ## The command
 
@@ -100,7 +101,7 @@ its own; it fetches nothing from elsewhere, and no other page may frame it.
 | `update_available` | Its repository offers a higher `version` |
 | `update_hosts` | When `update_available`, the hosts that version would reach, so the app can ask before an update widens them; `null` otherwise |
 | `update_host_settings` | When `update_available`, the labels of the `host` settings that version adds (a setting it turns into one counts, and its saved value is cleared), such as `["Server"]`; `[]` when none, `null` otherwise. Each is an address the person may be asked for, which the addon would then reach |
-| `provides` | The capabilities its `main.js` exports. `content` pairs `items` with `open`, `subtitles` pairs `subtitles` with `subtitle`, `translate` translates subtitles, and `collections` curates existing titles. For a collections-only addon, `items` counts the titles matched in rex. |
+| `provides` | The capabilities its `main.js` exports. `content` pairs `items` with `open`, `subtitles` pairs `subtitles` with `subtitle`, `translate` translates subtitles, and `collections` curates existing titles. The `posters` group supplies a [poster editor](writing-addons.md#poster-editors). Editor-only addons have no sync and return 409 on manual sync. For a collections-only addon, `items` counts the titles matched in rex. |
 | `requires` | One entry per addon its manifest `requires`: `{"id": "youtube", "ok": true, "reason": null}`, or `ok: false` with `reason` `"not installed"`, `"disabled"` or `"sign in needed"`, for the app to say what to do first. `[]` for an addon that requires none |
 | `sign_in` | `null` for an addon that needs no account. Else `{"label": "Sign in to Example", "kind": "code", "account": "name" or null, "pending": {"code": "ABCD-EFGH", "url": "https://example.com/device", "expires_at": 1794330057} or null, "error": "..." or null}`: `label` for the button; `kind` how it signs in, always `code` but for an addon whose `error_kind` is `update` (treat any other kind as that); `account` the name it is signed in as; `pending`, while a sign-in waits, the code to show and the address to type it at, until `expires_at` (Unix seconds); `error` why the last sign-in failed or the website signed it out. An addon with `sign_in` and no `account` doesn't sync (its error is `sign in first`, kind `sign_in`) and isn't retried, and its titles answer `502` to rex. Read the addon every couple of seconds while `pending` is set: it turns `null` with `account` set once the person entered the code, or with `error` set when the sign-in failed or expired |
 

@@ -241,7 +241,13 @@ fn api(app: &Arc<App>, method: &Method, path: &str, query: &str, body: &str) -> 
         }
         (Method::Post, ["addons", id, "sync"]) => {
             let force = !body.trim().is_empty() && parse(body)?["force"].as_bool().unwrap_or(false);
-            let enabled = app.addons.lock().unwrap().get(*id).map(|a| a.enabled);
+            let enabled = {
+                let addons = app.addons.lock().unwrap();
+                if addons.get(*id).is_some_and(|a| a.editor_only()) {
+                    return Err((409, "open the poster editor to make changes".into()));
+                }
+                addons.get(*id).map(|a| a.enabled)
+            };
             match enabled {
                 None => Err((404, "no such addon".into())),
                 Some(false) => Err((409, "the addon is disabled".into())),

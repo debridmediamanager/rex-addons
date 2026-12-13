@@ -37,10 +37,10 @@ def install(cache, plugins, emby):
 
 
 class Server:
-    def __init__(self, path, cache, emby=False):
+    def __init__(self, path, cache, emby=False, film=None):
         self.emby = emby
         self.config = path / "config"
-        self.film = make_film(path / "movies")
+        self.film = film or make_film(path / "movies")
         if emby:
             self.film.with_suffix(".nfo").write_text(
                 "<movie><title>Orbit from NFO</title><plot>The paper observatory</plot><year>2024</year></movie>"

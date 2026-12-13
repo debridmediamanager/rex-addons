@@ -72,15 +72,25 @@ def prepare(root, cache):
     return {"sdk": "0.40.0"}
 
 
-def exercise(root, cache, name, test):
+def install(root, cache, name):
     if name in PACKAGES:
         version, sha = PACKAGES[name]
         url = f"https://github.com/Silo-Server/silo-plugin-{name}/releases/download/v{version}/plugin-linux-amd64"
         binary = root / name
-        binary.write_bytes(artifact(cache, url, sha))
+        verified = artifact(cache, url, sha)
+        if binary.exists():
+            if binary.read_bytes() != verified:
+                raise AssertionError("Unexpected plugin executable")
+        else:
+            binary.write_bytes(verified)
         binary.chmod(0o500)
     else:
         version = "0.40.0"
+    return version
+
+
+def exercise(root, cache, name, test):
+    version = install(root, cache, name)
     out = docker(
         "--network",
         "bridge" if name == "metadata-ebook" else "none",

@@ -15,6 +15,7 @@ import bridge
 import native
 import silo_runner
 import stremio
+import worker
 from servers import Server
 
 SUITES = (
@@ -24,8 +25,13 @@ SUITES = (
     "silo",
     "silo-ebook",
     "rex-jellyfin",
+    "rex-emby",
+    "platforms",
+    "platforms-public",
+    "platforms-silo",
     "rex-stremio",
     "rex-live",
+    "rex-engines",
 )
 
 
@@ -118,19 +124,31 @@ def run(report, root, cache, suites):
             }
         )
     if "rex-jellyfin" in suites:
-        jelly["rex.jellyfin-playback"] = lambda server: bridge.jellyfin(
+        jelly["rex.jellyfin-playback"] = lambda server: bridge.media(
             root / "rex-jellyfin", server
+        )
+    if "platforms" in suites:
+        jelly["rex.jellyfin-plugin-api"] = lambda server: worker.jellyfin(
+            root / "jf-api", server
         )
     if jelly:
         media(report, root, cache, "jellyfin", jelly)
+    emby = {}
     if "emby" in suites:
-        media(
-            report,
-            root,
-            cache,
-            "emby",
-            {"emby.nfo": native.nfo, "emby.playback-history": native.playback},
+        emby.update({"emby.nfo": native.nfo, "emby.playback-history": native.playback})
+    if "rex-emby" in suites:
+        emby["rex.emby-playback"] = lambda server: bridge.media(
+            root / "rex-emby", server
         )
+    if "platforms" in suites:
+        emby["rex.playback-events"] = lambda server: worker.timeline(
+            root / "activity", server
+        )
+        emby["rex.scanner-copy"] = lambda server: worker.scanner(
+            root / "scanner", server, cache
+        )
+    if emby:
+        media(report, root, cache, "emby", emby)
     if "stremio" in suites:
         case("stremio.discovery", stremio.discover)
         case("stremio.movie-search", stremio.movie)
@@ -149,6 +167,8 @@ def run(report, root, cache, suites):
                 )
             else:
                 report.blocked(["rex.stremio-held"], "stremio.torrent-descriptors")
+    if "rex-engines" in suites:
+        case("rex.stremio-engines", bridge.engines, root / "engines")
     if "rex-live" in suites:
         case("rex.stremio-live-tv", bridge.live_tv, root / "rex-live")
     go = {}
@@ -161,12 +181,29 @@ def run(report, root, cache, suites):
         )
     if "silo-ebook" in suites:
         go["silo.ebook-search"] = ("metadata-ebook", "TestEbook")
-    if go:
+    if "platforms-public" in suites:
+        case("rex.stremio-resources", worker.public, root / "public")
+    if go or "platforms-silo" in suites:
         if case("silo.build", silo_runner.prepare, root / "silo", cache):
             for name, args in go.items():
                 case(name, silo_runner.exercise, root / "silo", cache, *args)
+            if "platforms-silo" in suites:
+                case(
+                    "rex.silo-scan-callback",
+                    worker.silo,
+                    root / "scan",
+                    root / "silo",
+                    cache,
+                )
+                case(
+                    "rex.silo-ebook", worker.ebook, root / "book", root / "silo", cache
+                )
         else:
             report.blocked(go, "silo.build")
+            if "platforms-silo" in suites:
+                report.blocked(
+                    ["rex.silo-scan-callback", "rex.silo-ebook"], "silo.build"
+                )
 
 
 def interrupt(*_):

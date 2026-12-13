@@ -21,7 +21,7 @@ def port():
 
 
 @contextmanager
-def process(root, binary, *args, api_token=None, live=False):
+def process(root, binary, *args, api_token=None, live=False, socket_path=None):
     env = {k: os.environ[k] for k in ("PATH", "LANG") if k in os.environ}
     env.update(
         HOME=str(root),
@@ -30,6 +30,8 @@ def process(root, binary, *args, api_token=None, live=False):
         REX_TRANSCODER=shutil.which("ffmpeg") if live else "off",
         REX_ARTWORK_ANALYSIS="off",
     )
+    if socket_path:
+        env["REX_PLATFORMS_SOCKET"] = str(socket_path)
     if api_token:
         env["REX_ADDONS_TOKEN"] = api_token
     with (root / (binary + ".log")).open("wb") as log:
@@ -56,11 +58,11 @@ def process(root, binary, *args, api_token=None, live=False):
 
 
 @contextmanager
-def synced(root, addon, config):
+def synced(root, addon, config, worker=False):
     dest = root / "bundled" / addon
-    shutil.copytree(
-        Path(__file__).resolve().parents[2] / "community/addons" / addon, dest
-    )
+    repo = Path(__file__).resolve().parents[2]
+    base = repo if addon == "emby" else repo / "community"
+    shutil.copytree(base / "addons" / addon, dest)
     version = json.loads((dest / "manifest.json").read_text())["version"]
     settings = root / "data/addons" / addon
     settings.mkdir(parents=True)
@@ -102,6 +104,7 @@ def synced(root, addon, config):
             "--bundled",
             root / "bundled",
             api_token=api_token,
+            socket_path=root / "platforms/worker.sock" if worker else None,
         ) as host:
 
             def feed():
@@ -126,21 +129,28 @@ def synced(root, addon, config):
                     return [i for i in items if not i.get("deleted")], []
 
             items, held = eventually(feed, 90)
-            yield rex, {"X-Plex-Token": token}, items, held, version
+            info = rex, {"X-Plex-Token": token}, items, held, version
+            yield (*info, api, api_token) if worker else info
 
 
-def jellyfin(root, server):
+def media(root, server):
+    addon = "emby" if server.emby else "jellyfin"
     config = {"server": server.url, "token": server.token, "libraries": ["Lab"]}
-    with synced(root, "jellyfin", config) as (rex, headers, items, held, version):
+    with synced(root, addon, config) as (rex, headers, items, held, version):
         check(
-            not held and len(items) == 1 and server.item["Id"] in items[0]["id"],
-            "Jellyfin ID lost in feed",
+            not held
+            and len(items) == 1
+            and items[0]["id"].split(":")[1] == server.item["Id"],
+            "Source ID lost in feed",
         )
         key = str(items[0]["ratingKey"])
         metadata = ElementTree.fromstring(
             read(rex + "/library/metadata/" + key, headers=headers)
         )
-        check(metadata.find(".//Video").get("title") == "Orbit", "rex title mismatch")
+        check(
+            metadata.find(".//Video").get("title") == server.item["Name"],
+            "rex title mismatch",
+        )
         url = rex + metadata.find(".//Part").attrib["key"]
         verify_range(url, headers, server.film, 0)
         verify_range(url, headers, server.film, server.film.stat().st_size - 2048)
@@ -264,3 +274,78 @@ def live_tv(root):
             "segments": len(names),
             "decoded_frames": frames,
         }
+
+
+def engines(root):
+    from support import make_film
+
+    root.mkdir()
+    film = make_film(root / "movies")
+    name = "addon-lab-" + secrets.token_hex(6)
+    image = (
+        "python@sha256:f6a589d43c42b9e7f7dc67a12d37132491f362859a5d750607710cc56da3bc72"
+    )
+    command("docker", "network", "create", "--internal", name)
+    try:
+        command(
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--network",
+            name,
+            "--read-only",
+            "--cap-drop=ALL",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "-v",
+            f"{film.parent}:/movies:ro",
+            "-v",
+            f"{Path(__file__).with_name('engine.py').resolve()}:/engine.py:ro",
+            image,
+            "python",
+            "-B",
+            "/engine.py",
+            timeout=240,
+        )
+        try:
+            ip = command(
+                "docker",
+                "inspect",
+                "-f",
+                "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                name,
+            )
+            base = f"http://{ip}:8080"
+            eventually(lambda: read(base + "/manifest.json"))
+            config = {
+                "addons": [base + "/manifest.json"],
+                "streaming_server": base,
+                "resolver": base + "/resolve",
+                "filters": ["movie/picks search=Test Film"],
+                "pages": 2,
+                "limit": 2,
+            }
+            with synced(root / "stack", "stremio", config) as (
+                rex,
+                h,
+                items,
+                held,
+                version,
+            ):
+                check(not held and len(items) == 2, "Expected both delegated streams")
+                for i in items:
+                    xml = ElementTree.fromstring(
+                        read(
+                            rex + "/library/metadata/" + str(i["ratingKey"]), headers=h
+                        )
+                    )
+                    url = rex + xml.find(".//Part").get("key")
+                    verify_range(url, h, film, 0)
+                    verify_range(url, h, film, film.stat().st_size - 2048)
+                return {"addon": version, "delegated": len(items), "ranges": 4}
+        finally:
+            command("docker", "rm", "-fv", name)
+    finally:
+        command("docker", "network", "rm", name)

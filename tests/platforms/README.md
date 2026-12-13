@@ -1,16 +1,18 @@
 # Real addon tests
 
-Use these cases as reference behavior when adding a new runtime to rex-addons. A native pass shows what the original addon does in its own environment. The `rex.*` cases run the pinned community JavaScript addons with a real rex-addons process and a real rex server. The report labels the current torrent limitation separately. A pass there means the limitation was reproduced.
+Use these cases as reference behavior when adding a new runtime to rex-addons. A native pass shows what the original addon does in its own environment. The `rex.*` cases cross a running rex-addons host. Playback tests also run rex. The worker-only operations use the management API. The known limitation case checks behavior with no engine configured.
 
 ## Run
 
-Use an isolated Linux amd64 machine with a local Docker Engine, access to container bridge IPs, Python 3.10+, FFmpeg with libx264, ffprobe and outbound HTTPS. Run as a non-root user with Docker access. The Silo tests build Go code in Docker. The full run also needs a rex executable and the community submodule.
+Use an isolated Linux amd64 machine with a local Docker Engine, access to container bridge IPs, Python 3.10+, FFmpeg with libx264, ffprobe and outbound HTTPS. Run as a non-root user with Docker access. The Silo tests build Go code in Docker. The full run also needs a rex executable and the community submodule. Build the production worker with Go 1.27 for the three `platforms` suites.
 
-From the repository root, build the host and point the harness at both executables.
+From the repository root, build the host and point the harness at all three executables.
 
 ```sh
 git submodule update --init community
 cargo build --locked
+(cd platforms && go test -mod=readonly ./... && go build -mod=readonly -o ../rex-platforms .)
+export REX_PLATFORMS_BIN="$PWD/rex-platforms"
 export REX_BIN=/path/to/rex
 export REX_ADDONS_BIN="$PWD/target/debug/rex-addons"
 python3 -B tests/platforms/run.py --report /tmp/platform-results.json
@@ -34,14 +36,19 @@ Each case reports its scope, outcome, duration and observations. Failed setup bl
 | `silo` | [Autoscan Arr 0.1.4](https://github.com/Silo-Server/silo-plugin-autoscan-arr/tree/v0.1.4) and the [SDK callback example](https://github.com/Silo-Server/silo-plugin-sdk/tree/v0.40.0/examples/hello-runtime-host) | Launch separate plugin processes via go-plugin and gRPC. Poll a local Arr history fixture, check both sides of a rename, ignore a grab, replay the cursor and inject a late import in the same second. Run the SDK task before and after broker binding and observe its ping payload. |
 | `silo-ebook` | [Ebook Metadata 0.1.5](https://github.com/Silo-Server/silo-plugin-metadata-ebook/tree/v0.1.5) | Configure Open Library, search for Pride and Prejudice and fetch the matching edition by provider ID. |
 | `rex-jellyfin` | Community Jellyfin addon with the isolated server | Match the imported ID and title, follow a Plex metadata Part, compare head and tail ranges and every byte of the complete file, then decode video and audio. |
-| `rex-stremio` | Community Stremio addon with Public Domain Movies | Verify the two torrent-only catalog IDs land in the host's held list and zero items are published. No torrent client or peer traffic. Update this expectation when torrent playback is supported. |
+| `rex-stremio` | Community Stremio addon with Public Domain Movies | Verify the two torrent-only catalog IDs land in the host's held list and zero items are published. No torrent client or peer traffic. |
 | `rex-live` | Community IPTV addon with [IPTV Nexus](https://dearbulut.github.io/iptv/stremio/manifest.json) | Import one public channel, tune 24 Horas on channel 500, start its Plex HLS session, read two distinct live segments and decode over 30 frames. |
+| `rex-emby` | Official Emby addon | Import a film with NFO data, compare the complete file and byte ranges through rex and decode the result. |
+| `rex-engines` | Community Stremio addon with an isolated test server | Page a filtered catalog and play real media through torrent and ZIP delegation. The engine is a protocol fixture. No peer traffic or archive extraction. |
+| `platforms` | Jellyfin and Emby through the worker | Run the segment task and read segments and reports. Drive a rex playback timeline into Emby Playback Reporting and an isolated Stremio event receiver, checking user isolation and library batches. Copy a rex movie from Emby with explicit library and quota grants, compare every byte and run Jellyfin segment and subtitle plugins on the copy. |
+| `platforms-public` | Public Stremio services through the worker | Read Cinemeta, OpenSubtitles and Public Domain Movies through the authenticated host. |
+| `platforms-silo` | Silo SDK example, Autoscan Arr and Ebook Metadata through the worker | Check callback delivery across restart, digest rejection, operation grants, durable scan acknowledgements and a live Open Library lookup. |
 
-The Silo host here is a small SDK client. Only the Arr HTTP service is simulated. The callback case uses the upstream SDK example, separately from both released plugins. Emby playback events come from the harness acting as a client. No Plex UI or physical player is involved. These tests establish individual behaviors and leave other capabilities, including Stremio player and library events, for further cases.
+The native Silo cases use a separate reference client. Both paths use a local Arr service fixture. Native Emby history uses a test client. The worker test derives events from sessions observed in rex. No physical player is involved.
 
 ## Isolation and repeatability
 
 - Each run generates its own 12-second MKV with a test pattern, tone, chapters and one embedded subtitle. Jellyfin and Emby get separate internal Docker networks, fresh configuration directories, random credentials and read-only media. No host ports are published. The rex processes listen on temporary loopback ports with fresh data and tokens.
 - Server and Go images use digest pins. The runner verifies SHA-256 for downloaded plugin archives and binaries on every use. The Go module pins the SDK and dependencies. Downloads and Go caches persist in `~/.cache/rex-addon-tests` or the directory given to `--cache`. Use a private cache. Media, databases and temporary plugin installations are removed at the end.
-- Initial downloads need internet access. With warm caches, `jellyfin`, `emby`, `rex-jellyfin` and `silo` use local fixtures. The remaining suites depend on changing public services. Run those separately to diagnose an outage, changed catalog or geographic restriction. No provider keys are needed.
+- Initial downloads need internet access. With warm caches, `jellyfin`, `emby`, `rex-jellyfin`, `rex-emby`, `platforms`, `rex-engines` and `silo` use local fixtures. The remaining suites depend on changing public services. Run those separately to diagnose an outage, changed catalog or geographic restriction. No provider keys are needed.
 - Add a case with its own stable name and observable result in `run.py`. For a new bridge, keep the native case and add a separate rex assertion against the same input. A manifest, successful process launch or HTTP 200 alone does not establish compatibility.

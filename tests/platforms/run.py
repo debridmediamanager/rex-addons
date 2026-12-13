@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -12,11 +13,12 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 
 import bridge
-import native
 import silo_runner
 import stremio
 import worker
 from servers import Server
+
+import native
 
 SUITES = (
     "jellyfin",
@@ -167,6 +169,26 @@ def run(report, root, cache, suites):
                 )
             else:
                 report.blocked(["rex.stremio-held"], "stremio.torrent-descriptors")
+    if "catalogs" in suites:
+        import runtime
+
+        case("rex.silo-catalogs", runtime.catalogs, root / "catalogs", cache)
+    if "managed" in suites:
+        import runtime
+
+        case("rex.managed", runtime.managed, root / "managed", cache)
+    if "archives" in suites:
+        import runtime
+
+        case("rex.archives", runtime.archives, root / "archives", cache)
+    if "stream-server" in suites:
+        import runtime
+
+        case("rex.stream-server", runtime.stream_server, root / "stream-server", cache)
+    if "rust-engine" in suites:
+        import runtime
+
+        case("rex.rust-engine", runtime.exercise, root / "rust", cache)
     if "rex-engines" in suites:
         case("rex.stremio-engines", bridge.engines, root / "engines")
     if "rex-live" in suites:
@@ -214,9 +236,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--suite",
-        choices=SUITES,
+        choices=(
+            *SUITES,
+            "rust-engine",
+            "catalogs",
+            "archives",
+            "managed",
+            "stream-server",
+        ),
         action="append",
-        help="Repeat to combine suites. Defaults to all.",
+        help="Repeat to combine suites. Catalog and engine tests require separate prerequisites.",
     )
     parser.add_argument(
         "--cache", type=Path, default=Path.home() / ".cache/rex-addon-tests"
@@ -224,6 +253,8 @@ def main():
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     suites = set(args.suite or SUITES)
+    if not args.suite and os.environ.get("STREMIO_RUNTIME_BIN"):
+        suites.add("rust-engine")
     signal.signal(signal.SIGTERM, interrupt)
     report = Report()
     started = datetime.now(timezone.utc).isoformat()

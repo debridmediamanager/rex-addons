@@ -491,8 +491,9 @@ def public(root):
 
 
 def scanner(root, server, cache):
-    import native
     from servers import Server
+
+    import native
 
     config = {"server": server.url, "token": server.token, "libraries": ["Lab"]}
     with bridge.synced(root, "emby", config, worker=True) as (

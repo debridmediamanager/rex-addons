@@ -1,0 +1,18 @@
+{
+ "jellyfin": {
+    "kind":"jellyfin",
+    "packages":{
+       "chapter-segments-provider_5.0.0.0":{"url":"https://repo.jellyfin.org/files/plugin/chapter-segments-provider/chapter-segments-provider_5.0.0.0.zip","sha256":"b8dc37e2f3522495e5a41d1d04d21506840f06d659ffe1189532d70e4aae5337"},
+       "reports_20.0.0.0":{"url":"https://repo.jellyfin.org/files/plugin/reports/reports_20.0.0.0.zip","sha256":"98375bba5c2dcfc753dfeb73b3f9f495c01acca567c50e7852cb99521a26cc5a"},
+       "subtitle-extract_8.0.0.0":{"url":"https://repo.jellyfin.org/files/plugin/subtitle-extract/subtitle-extract_8.0.0.0.zip","sha256":"ed8868024721c9322bc58c2378f19649921d45d0642d764d726a025356321185"}
+    },
+    "expect":{"Reports":"20.0.0.0","Chapter Segments Provider":"5.0.0.0","Subtitle Extract":"8.0.0.0"},
+    "worker":{"allow":["GET /Plugins","GET /Reports/Items","GET /ScheduledTasks"]}
+ },
+ "emby":{
+    "kind":"emby",
+    "packages":{"playback_reporting.dll":{"url":"https://embydata.com/admin/service/packageFiles/playback_reporting.dll_2.1.0.7.exe","sha256":"fc84e5a46af5987d4fc2645fe80ffdd577e0de1022f552dd42f5381808ce6c1b"}},
+    "expect":{"Playback Reporting":"2.1.0.7","Nfo Metadata":"1.0.86.0"},
+    "worker":{"allow":["GET /Plugins","GET /ScheduledTasks"]}
+ }
+}

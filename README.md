@@ -178,6 +178,10 @@ addons and call plugin APIs on Jellyfin and Emby servers. You can also send play
 events from a specific rex viewer to a configured plugin. These features start disabled
 and require a management token.
 
+The optional [native supervisor](native/README.md) starts dedicated Jellyfin and Emby
+servers, installs Silo packages by version and connects Stremio to private Rust
+streaming servers or a quota-limited archive service.
+
 ## Writing addons
 
 [Write an addon and publish a repository](docs/writing-addons.md) or

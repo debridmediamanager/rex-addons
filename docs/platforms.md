@@ -4,6 +4,8 @@ For ordinary imports, install [Emby](../addons/emby/README.md), [Jellyfin](https
 
 The optional Linux **rex-platforms** worker adds a local operations panel and an authenticated API. Use it to query public addons, run installed Silo programs, invoke plugins through Jellyfin or Emby and send playback events from rex. It runs separately from the JavaScript addons. The two configurations are independent.
 
+For automatic installation on a dedicated Linux machine, see [Run native plugins](../native/README.md). It can start this worker and the host together. Direct worker configuration still works with existing servers.
+
 ## Try a catalog search
 
 Save this as `platforms.json` in a private directory. The installation name `cinema` is local. It determines the state file and API path. Give each account a different name.

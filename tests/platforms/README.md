@@ -18,7 +18,7 @@ export REX_ADDONS_BIN="$PWD/target/debug/rex-addons"
 python3 -B tests/platforms/run.py --report /tmp/platform-results.json
 ```
 
-With no `--suite` argument the runner selects every suite. Repeat the flag to combine suites. For example, run the two media servers and the isolated Silo tests without either rex executable.
+With no `--suite` argument the runner selects the baseline suites below and adds `rust-engine` if `STREMIO_RUNTIME_BIN` is set. Repeat the flag to combine suites. For example, run the two media servers and the isolated Silo tests without either rex executable.
 
 ```sh
 python3 -B tests/platforms/run.py --suite jellyfin --suite emby --suite silo
@@ -52,3 +52,24 @@ The native Silo cases use a separate reference client. Both paths use a local Ar
 - Server and Go images use digest pins. The runner verifies SHA-256 for downloaded plugin archives and binaries on every use. The Go module pins the SDK and dependencies. Downloads and Go caches persist in `~/.cache/rex-addon-tests` or the directory given to `--cache`. Use a private cache. Media, databases and temporary plugin installations are removed at the end.
 - Initial downloads need internet access. With warm caches, `jellyfin`, `emby`, `rex-jellyfin`, `rex-emby`, `platforms`, `rex-engines` and `silo` use local fixtures. The remaining suites depend on changing public services. Run those separately to diagnose an outage, changed catalog or geographic restriction. No provider keys are needed.
 - Add a case with its own stable name and observable result in `run.py`. For a new bridge, keep the native case and add a separate rex assertion against the same input. A manifest, successful process launch or HTTP 200 alone does not establish compatibility.
+
+## Extended native tests
+
+Use the same three binaries as above. Run the following tests explicitly. The managed test provisions Emby twice with the same state and generated credentials, checks Playback Reporting through the authenticated platform API, reads rex bytes on both runs and verifies cleanup. The catalog test executes all 18 pinned Linux amd64 programs inside a network-disabled worker container. It verifies SDK identities and reads LDAP and OIDC SVG assets and missing routes. This does not exercise login or every method.
+
+```sh
+python3 -B -m unittest discover -s tests/platforms -p test_native.py
+python3 -B tests/platforms/run.py --suite managed --suite catalogs
+```
+
+For engine tests, install `7z` and build the two images from [the supervisor guide](../../native/README.md). Build the alternative engine in a separate directory if testing both. The locked source build used the same Rust image as the engine container with a writable Cargo cache, a non-root user and `CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -j2`.
+
+```sh
+export STREMIO_SERVER_IMAGE="$(docker image inspect -f '{{.Id}}' rex-stream)"
+export ARCHIVE_IMAGE="$(docker image inspect -f '{{.Id}}' rex-archives)"
+# Set this to your build of Loukious/stremio-runtime at 98d6588a42806755d09e313f8c99607010f0125c.
+export STREMIO_RUNTIME_BIN=/absolute/path/to/target/debug/stremio-runtime
+python3 -B tests/platforms/run.py --suite stream-server --suite rust-engine --suite archives
+```
+
+Each torrent suite creates a generated film, a local Stremio addon and a tracker with one libtorrent seed. The test verifies an internal-only Docker network, a zero initial upload count, the complete returned movie, first and last byte ranges through rex and an actual peer payload transfer. The seed has DHT, local discovery and port mapping disabled. No public swarm is involved. The archive suite runs the separate libarchive helper. It checks full movies and seeks for ZIP, TAR, TGZ and 7z, a nested text member from a pinned [RAR fixture](https://github.com/markokr/rarfile/tree/d2f7df6fc843dae356fd6b0a85971dc36fd6e757/test/files), origin denial, redirect refusal and quota rejection. It does not claim that upstream streaming servers can read these archives themselves.

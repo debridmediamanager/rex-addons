@@ -83,6 +83,62 @@ class Validation(unittest.TestCase):
                 {"plugin": "silo.test", "catalog": "official", "version": "0.0.0"},
             )
 
+    def test_silo_sandbox(self):
+        digest = "b" * 64
+        row = {
+            "manifest": {
+                "plugin_id": "silo.test",
+                "version": "1.0.0",
+                "silo_api_version": "v1",
+            },
+            "binaries": {
+                "linux/amd64": {"url": "https://example.org/p", "checksum": digest},
+                "linux/arm64": {"url": "https://example.org/p", "checksum": digest},
+            },
+        }
+        base = {"plugin": "silo.test", "version": "1.0.0", "catalog": "official"}
+        calls = []
+
+        def docker(*args):
+            calls.append(args)
+            if args[:2] == ("image", "inspect"):
+                raise native.subprocess.CalledProcessError(1, "docker")
+            return ""
+
+        def run(entry):
+            calls.clear()
+            with (
+                patch.object(native, "catalog", return_value=[row]),
+                patch.object(native, "package", return_value=b"plugin"),
+                patch.object(native, "docker", side_effect=docker),
+            ):
+                return native.silo(self.root, self.root, entry)
+
+        # Isolated by default, without networking, and the image is pulled by
+        # digest at setup because the worker never pulls.
+        entry = run({**base, "worker": {"allow": ["manifest"]}})
+        self.assertEqual(
+            entry["sandbox"], {"image": native.SILO_IMAGE, "network": "none"}
+        )
+        self.assertNotIn("trusted", entry)
+        self.assertIn(("pull", native.SILO_IMAGE), calls)
+        # Direct execution needs an explicit opt-in and never touches Docker.
+        entry = run({**base, "trusted": True})
+        self.assertTrue(entry["trusted"])
+        self.assertNotIn("sandbox", entry)
+        self.assertEqual(calls, [])
+        for bad in [
+            {**base, "image": "rust:latest"},
+            {**base, "trusted": "yes"},
+            {**base, "trusted": True, "image": native.SILO_IMAGE},
+            {**base, "trusted": True, "online": True},
+            {**base, "worker": {"trusted": True}},
+            {**base, "worker": {"sandbox": {"image": native.SILO_IMAGE}}},
+        ]:
+            with self.assertRaises(ValueError):
+                run(bad)
+            self.assertNotIn(("pull", "rust:latest"), calls)
+
     def test_import_mismatch(self):
         service = native.Runtime(self.root, "emby", "server")
         with self.assertRaises(ValueError):

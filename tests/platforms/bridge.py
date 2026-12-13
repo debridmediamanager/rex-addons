@@ -30,6 +30,8 @@ def process(root, binary, *args, api_token=None, live=False, socket_path=None):
         REX_TRANSCODER=shutil.which("ffmpeg") if live else "off",
         REX_ARTWORK_ANALYSIS="off",
     )
+    if binary == "REX_BIN" and (root / "grants.json").is_file():
+        env["REX_EXTENSION_GRANTS"] = str(root / "grants.json")
     if socket_path:
         env["REX_PLATFORMS_SOCKET"] = str(socket_path)
     if api_token:
@@ -125,7 +127,7 @@ def synced(root, addon, config, worker=False):
                         return [], json.loads((settings / "held.json").read_text())
                     items = json.loads(
                         read(rex + "/rex/feed/addon-" + addon + "/items")
-                    )["items"]
+                    ).get("items", [])
                     return [i for i in items if not i.get("deleted")], []
 
             items, held = eventually(feed, 90)

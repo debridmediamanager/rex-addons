@@ -2,10 +2,11 @@
 
 import hashlib
 import json
+import os
 import secrets
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.error import HTTPError
@@ -114,7 +115,10 @@ def expect_code(code, fn):
     raise AssertionError(f"Expected HTTP {code}")
 
 
-def timeline(root, server):
+def timeline(root, server, journal=False):
+    if journal:
+        secret = secrets.token_hex(32)
+        grant(root, [], secret, ["events"])
     config = {"server": server.url, "token": server.token, "libraries": ["Lab"]}
     with (
         bridge.synced(root, "emby", config, worker=True) as (
@@ -165,6 +169,18 @@ def timeline(root, server):
             },
         }
 
+        if journal:
+            data = json.loads(
+                read(
+                    rex + "/library/metadata/" + key,
+                    headers={**h, "Accept": "application/json"},
+                )
+            )
+            section = str(data["MediaContainer"]["Metadata"][0]["librarySectionID"])
+            grant(root, [section], secret, ["events"])
+            for link in links.values():
+                link["watch"]["journalToken"] = secret
+
         def history():
             with closing(
                 sqlite3.connect(
@@ -192,7 +208,12 @@ def timeline(root, server):
             )
             read(rex + "/:/timeline?" + params, headers=h)
 
-        with worker(root, api, links, {"url": rex, "token": h["X-Plex-Token"]}):
+        def start():
+            return worker(root, api, links, {"url": rex, "token": h["X-Plex-Token"]})
+
+        before = len(history())
+        with ExitStack() as stack:
+            stack.enter_context(start())
             expect_code(401, lambda: read(api.base))
             expect_code(403, lambda: api.call("history", "GET /Users"))
             check(
@@ -213,7 +234,13 @@ def timeline(root, server):
                     ("stopped", 5300, "stop"),
                 ]
             ):
-                beat(state, ms)
+                if journal and n == 2:
+                    stack.close()
+                    for value in ("paused", "playing", "stopped"):
+                        beat(value, 5300)
+                    stack.enter_context(start())
+                elif not journal or n < 2:
+                    beat(state, ms)
                 eventually(lambda n=n: len(events) > n, 8)
                 op, kind, id, params = events[n]
                 check(
@@ -238,8 +265,26 @@ def timeline(root, server):
                 "Library split",
             )
 
+            if journal:
+                for n, action in enumerate(["watched", "unwatched"]):
+                    read(
+                        rex
+                        + "/:/"
+                        + ("scrobble" if n == 0 else "unscrobble")
+                        + "?key="
+                        + key
+                        + "&identifier=com.plexapp.plugins.library",
+                        headers=h,
+                    )
+                    eventually(lambda n=n: len(events) > 7 + n, 6)
+                    check(
+                        events[7 + n][0] == "library"
+                        and events[7 + n][3]["action"] == [action],
+                        "Missing explicit watched action",
+                    )
+
             def saved():
-                rows = history()
+                rows = history()[before:]
                 return rows if rows and rows[0][0] > 0 else None
 
             rows = eventually(saved, 10)
@@ -259,7 +304,7 @@ def timeline(root, server):
                 "job": job["payload"],
                 "played_seconds": rows[0][0],
                 "player_events": 5,
-                "library_events": 2,
+                "library_events": 4 if journal else 2,
             }
 
 
@@ -343,6 +388,8 @@ def silo(root, binaries, cache):
         path = binaries / name
         return dict(
             kind="silo",
+            # The scan fixture listens on host loopback: legacy direct execution.
+            trusted=True,
             binary=str(path),
             sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
             plugin=id,
@@ -420,6 +467,7 @@ def ebook(root, binaries, cache):
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "plugin": "silo.ebook-metadata",
         "version": "0.1.5",
+        "trusted": True,
         "allow": ["MetadataProvider.Search", "MetadataProvider.GetMetadata"],
         "configure": {
             "config": [{"key": "enabled_sources", "value": {"value": "openlibrary"}}]
@@ -442,6 +490,151 @@ def ebook(root, binaries, cache):
         )["item"]
         check(item["providerId"] == match["providerId"], "Edition changed")
         return {"edition": item["providerId"]}
+
+
+def sandbox(root, binaries):
+    """Run the probe plugin sandboxed and directly, and compare what it reaches."""
+    import socket
+    import subprocess
+
+    from rex_native import SILO_IMAGE
+    from support import command
+
+    try:
+        command("docker", "image", "inspect", "--format", "{{.Id}}", SILO_IMAGE)
+    except subprocess.CalledProcessError:
+        command("docker", "pull", SILO_IMAGE, timeout=600)
+    root.mkdir(exist_ok=True)
+    data = root / "platforms"
+    probe = binaries / "probe"
+    digest = hashlib.sha256(probe.read_bytes()).hexdigest()
+    listener = socket.create_server(("0.0.0.0", 0))
+    port = listener.getsockname()[1]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))  # selects the LAN address, sends nothing
+        lan = s.getsockname()[0]
+    dial = [f"127.0.0.1:{port}", f"{lan}:{port}"]
+    secret = data / "run-neighbor" / "secret"
+    hidden = (root / "worker.json", data, data / "worker.sock", secret, probe)
+    paths = [str(p) for p in (*hidden, data / "neighbor.json", data / ".state-key")]
+    configure = {
+        "config": [
+            {"key": "paths", "value": {"items": paths}},
+            {"key": "dial", "value": {"items": dial}},
+        ]
+    }
+
+    def entry(**extra):
+        return {
+            "kind": "silo",
+            "binary": str(probe),
+            "sha256": digest,
+            "plugin": "rex.test.sandbox-probe",
+            "version": "0.1.0",
+            "allow": ["manifest", "ScheduledTask.Run", "events", "restart"],
+            "callbacks": ["PublishEvent"],
+            "configure": configure,
+            **extra,
+        }
+
+    isolated = {"image": SILO_IMAGE}
+    installs = {
+        "probe": entry(sandbox=isolated),
+        "neighbor": entry(sandbox=isolated),
+        "direct": entry(trusted=True),
+        "tampered": entry(sandbox=isolated, sha256="0" * 64),
+        "unpulled": entry(sandbox={"image": "sha256:" + "0" * 64}),
+    }
+
+    def container(id):
+        tag = hashlib.sha256(f"{data}\0{id}".encode()).hexdigest()
+        return "rex-silo-" + tag[:16]
+
+    def inspect(id):
+        try:
+            return json.loads(command("docker", "inspect", container(id)))[0]
+        except subprocess.CalledProcessError:
+            return None
+
+    def observe(id):
+        api.call(id, "ScheduledTask.Run")
+        rows = [e["payload"] for e in api.call(id, "events") if e["name"] == "probe"]
+        check(rows, "No callback from " + id)
+        return rows[-1], len(rows)
+
+    with listener, manager(root) as api, worker(root, api, installs):
+        expect_code(502, lambda: api.call("tampered", "manifest"))
+        expect_code(502, lambda: api.call("unpulled", "manifest"))
+        check(inspect("tampered") is None, "Started a container for a bad digest")
+        observe("neighbor")
+        secret.write_text("neighbor state")
+        seen, _ = observe("probe")
+        control, _ = observe("direct")
+        # The control proves each probe can detect what the sandbox hides.
+        check(
+            control["visible"][str(root / "worker.json")]
+            and control["visible"][str(secret)]
+            and control["reached"][dial[0]]
+            and len(control["interfaces"]) > 1,
+            "Direct probe cannot see the worker; the comparison proves nothing",
+        )
+        check(not any(seen["visible"].values()), "Sandbox exposes host paths")
+        check(not any(seen["reached"].values()), "Sandbox reached a host port")
+        check(seen["interfaces"] == ["lo"], "Sandbox has a network interface")
+        check(
+            seen["writable"]
+            == {
+                "/silo/state": True,
+                "/silo/sockets": True,
+                "/": False,
+                "/etc": False,
+                "/silo": False,
+            },
+            "Unexpected writable paths",
+        )
+        status = seen["status"]
+        check(
+            seen["home"] == "/silo/state"
+            and seen["uid"] == os.getuid()
+            and status["NoNewPrivs"] == "1"
+            and int(status["CapEff"], 16) == 0
+            and int(status["CapBnd"], 16) == 0,
+            "Sandbox privileges",
+        )
+        check(
+            not any(k.startswith(("REX_", "DOCKER_")) for k in seen["env"]),
+            "Worker environment leaked",
+        )
+        info = inspect("probe")
+        host = info["HostConfig"]
+        mounts = {m["Destination"]: m for m in info["Mounts"]}
+        check(
+            host["NetworkMode"] == "none"
+            and "ALL" in host["CapDrop"]
+            and "no-new-privileges" in host["SecurityOpt"]
+            and host["ReadonlyRootfs"]
+            and not host["Privileged"]
+            and info["Config"]["User"] == f"{os.getuid()}:{os.getgid()}"
+            and mounts.keys() == {"/silo/plugin", "/silo/state", "/silo/sockets"}
+            and all(m["Type"] == "bind" for m in mounts.values())
+            and not mounts["/silo/plugin"]["RW"]
+            and mounts["/silo/state"]["Source"] == str(data / "run-probe")
+            and not any("docker.sock" in m["Source"] for m in mounts.values()),
+            "Unexpected container configuration",
+        )
+        # The broker keeps working across a relaunch of the container.
+        first = info["Id"]
+        api.call("probe", "restart")
+        _, count = observe("probe")
+        check(count == 2, "Callback lost across restart")
+        check(inspect("probe")["Id"] != first, "Old container kept")
+    eventually(lambda: inspect("probe") is None and inspect("neighbor") is None, 20)
+    return {
+        "interfaces": seen["interfaces"],
+        "hidden_paths": len(seen["visible"]),
+        "blocked_ports": len(dial),
+        "cap_eff": status["CapEff"],
+    }
 
 
 def public(root):
@@ -490,11 +683,31 @@ def public(root):
         return {"search": film, "addons": len(listings), "tracks": len(tracks)}
 
 
-def scanner(root, server, cache):
+def grant(root, sections, token, permissions, viewer="1"):
+    root.mkdir(exist_ok=True, parents=True)
+    file = root / "grants.json"
+    entries = {
+        "lab": {
+            "sections": sections,
+            "viewers": [viewer],
+            "permissions": permissions,
+            "tokenSha256": hashlib.sha256(token.encode()).hexdigest(),
+        }
+    }
+    temp = root / "grants.new"
+    temp.write_text(json.dumps(entries))
+    temp.chmod(0o600)
+    temp.replace(file)
+
+
+def scanner(root, server, cache, extensions=False):
     from servers import Server
 
     import native
 
+    if extensions:
+        secret = secrets.token_hex(32)
+        grant(root, ["999"], secret, ["media", "markers"])
     config = {"server": server.url, "token": server.token, "libraries": ["Lab"]}
     with bridge.synced(root, "emby", config, worker=True) as (
         rex,
@@ -520,12 +733,20 @@ def scanner(root, server, cache):
             "libraries": [library],
             "quotaBytes": 3_000_000,
         }
+        if extensions:
+            grant(root, [str(library)], secret, ["media", "markers"])
+            link.update(
+                markers={"jellyfin": "scanner", "mount": "/media/Lab", "token": secret}
+            )
+            link["allow"] += ["importMarkers", "withdrawMarkers"]
         links = {
             "movies": link,
             "full": {**link, "quotaBytes": 1},
             "denied": {**link, "libraries": ["99999"]},
         }
-        with worker(root, api, links, {"url": rex, "token": h["X-Plex-Token"]}):
+        with ExitStack() as stack:
+            auth = {"url": rex, "token": h["X-Plex-Token"]}
+            stack.enter_context(worker(root, api, links, auth))
             files = api.call("movies", "list", query="Orbit")["files"]
             check(
                 len(files) == 1 and files[0]["ratingKey"] == str(items[0]["ratingKey"]),
@@ -555,12 +776,68 @@ def scanner(root, server, cache):
                 "Orbit from NFO" in path.with_suffix(".nfo").read_text(),
                 "Missing NFO title",
             )
-            scanner = Server(root / "scanner", cache, film=path)
+            scanner = Server(
+                root / "scanner",
+                cache,
+                film=path,
+                library=path.parent.parent if extensions else None,
+            )
             try:
                 scanner.start()
                 native.plugins(scanner)
                 segments = native.segments(scanner)
                 result = native.extract(scanner)
+                if extensions:
+
+                    def markers():
+                        response = json.loads(
+                            read(
+                                rex
+                                + "/library/metadata/"
+                                + key["ratingKey"]
+                                + "?includeMarkers=1",
+                                headers={**h, "Accept": "application/json"},
+                            )
+                        )
+                        return [
+                            (m["type"], m["startTimeOffset"], m["endTimeOffset"])
+                            for m in response["MediaContainer"]["Metadata"][0].get(
+                                "Marker", []
+                            )
+                        ]
+
+                    # The restarted worker must match the scan to the original staged revision.
+                    before = markers()
+                    links["scanner"] = {
+                        "kind": "jellyfin",
+                        "url": scanner.url,
+                        "token": scanner.token,
+                        "allow": ["readSegments"],
+                    }
+                    stack.close()
+                    stack.enter_context(worker(root, api, links, auth))
+                    payload = {**key, "item": scanner.item["Id"]}
+                    check(not before, "Unexpected markers before grant")
+                    result = api.call("movies", "importMarkers", **payload)
+                    actual = markers()
+                    check(
+                        ("intro", 0, 3000) in actual
+                        and any(
+                            t == "credits" and start == 9000 for t, start, _ in actual
+                        ),
+                        "Wrong projected markers",
+                    )
+                    api.call("movies", "withdrawMarkers", **key)
+                    check(markers() == before, "Failed withdrawal")
+                    api.call("movies", "importMarkers", **payload)
+                    grant(root, ["99999"], secret, ["media", "markers"])
+                    check(markers() == before, "Contribution survived revocation")
+                    return {
+                        "markers": actual,
+                        "published": len(result["markers"]),
+                        "withdrawn": True,
+                        "revoked": True,
+                    }
                 return {
                     "bytes": path.stat().st_size,
                     "segments": segments,

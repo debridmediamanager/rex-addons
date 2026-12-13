@@ -31,6 +31,7 @@ SUITES = (
     "platforms",
     "platforms-public",
     "platforms-silo",
+    "platforms-sandbox",
     "rex-stremio",
     "rex-live",
     "rex-engines",
@@ -149,6 +150,16 @@ def run(report, root, cache, suites):
         emby["rex.scanner-copy"] = lambda server: worker.scanner(
             root / "scanner", server, cache
         )
+    if "extensions" in suites:
+        import tracks
+
+        case("rex.stremio-tracks", tracks.tracks, root / "tracks")
+        emby["rex.journal"] = lambda server: worker.timeline(
+            root / "journal", server, journal=True
+        )
+        emby["rex.scanner-markers"] = lambda server: worker.scanner(
+            root / "markers", server, cache, extensions=True
+        )
     if emby:
         media(report, root, cache, "emby", emby)
     if "stremio" in suites:
@@ -205,8 +216,13 @@ def run(report, root, cache, suites):
         go["silo.ebook-search"] = ("metadata-ebook", "TestEbook")
     if "platforms-public" in suites:
         case("rex.stremio-resources", worker.public, root / "public")
-    if go or "platforms-silo" in suites:
+    sandbox = "platforms-sandbox" in suites
+    if go or "platforms-silo" in suites or sandbox:
         if case("silo.build", silo_runner.prepare, root / "silo", cache):
+            if sandbox:
+                case(
+                    "rex.silo-sandbox", worker.sandbox, root / "sandbox", root / "silo"
+                )
             for name, args in go.items():
                 case(name, silo_runner.exercise, root / "silo", cache, *args)
             if "platforms-silo" in suites:
@@ -222,6 +238,8 @@ def run(report, root, cache, suites):
                 )
         else:
             report.blocked(go, "silo.build")
+            if sandbox:
+                report.blocked(["rex.silo-sandbox"], "silo.build")
             if "platforms-silo" in suites:
                 report.blocked(
                     ["rex.silo-scan-callback", "rex.silo-ebook"], "silo.build"
@@ -238,6 +256,7 @@ def main():
         "--suite",
         choices=(
             *SUITES,
+            "extensions",
             "rust-engine",
             "catalogs",
             "archives",

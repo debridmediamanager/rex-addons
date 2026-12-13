@@ -16,9 +16,10 @@ type value struct {
 	Version int64
 }
 type snapshot struct {
-	Owner  string
-	KV     map[string]value
-	Events []object
+	Owner   string
+	KV      map[string]value
+	Events  []object
+	Journal journalState
 }
 type Store struct {
 	mu     sync.Mutex
@@ -130,8 +131,40 @@ func (s *Store) record(name string, payload any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.data
+	next.Events = s.appendEvent(name, b)
+	return s.save(next)
+}
+func (s *Store) appendEvent(name string, b []byte) []object {
 	old := s.data.Events
-	next.Events = append(append([]object{}, old[max(0, len(old)-99):]...), object{"name": name, "at": time.Now().UTC(), "payload": raw(b)})
+	return append(append([]object{}, old[max(0, len(old)-99):]...), object{"name": name, "at": time.Now().UTC(), "payload": raw(b)})
+}
+func (s *Store) journal() journalState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j := s.data.Journal
+	if j.Pending != nil {
+		p := *j.Pending
+		j.Pending = &p
+	}
+	return j
+}
+
+// commitJournal saves the journal position and, when name is set, its local event in one write.
+func (s *Store) commitJournal(j journalState, name string, payload any) error {
+	var b []byte
+	if name != "" {
+		var e error
+		if b, e = json.Marshal(payload); e != nil || len(b) > 64<<10 {
+			return invalid
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.data
+	next.Journal = j
+	if name != "" {
+		next.Events = s.appendEvent(name, b)
+	}
 	return s.save(next)
 }
 

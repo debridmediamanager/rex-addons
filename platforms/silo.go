@@ -53,19 +53,39 @@ func (a *App) runtime(ctx context.Context) (*Silo, error) {
 	if err != nil || len(sum) != 32 {
 		return nil, invalid
 	}
+	isolated, err := a.siloMode()
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(a.w.root, "run-"+a.id)
 	if os.MkdirAll(dir, 0700) != nil {
 		return nil, offline
 	}
-	cmd := exec.Command(a.Binary)
-	cmd.Dir = dir
-	cmd.Env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin"}
-	client := plugin.NewClient(&plugin.ClientConfig{
+	config := &plugin.ClientConfig{
 		HandshakeConfig: sdk.HandshakeConfig(), Plugins: sdk.DefaultPluginSet(sdk.CapabilityServers{}),
-		Cmd: cmd, SkipHostEnv: true, AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
-		SecureConfig: &plugin.SecureConfig{Checksum: sum, Hash: sha256.New()},
-		Logger:       hclog.NewNullLogger(), StartTimeout: 12 * time.Second,
-	})
+		SkipHostEnv: true, AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
+		Logger: hclog.NewNullLogger(), StartTimeout: 12 * time.Second,
+	}
+	if isolated {
+		// Never fall back to direct execution: every failure ends here.
+		sockets, links, e := a.sandboxDirs()
+		if e != nil {
+			return nil, offline
+		}
+		run, e := a.sandboxRunner(sum, dir, sockets, links)
+		if e != nil {
+			return nil, offline
+		}
+		config.RunnerFunc = run
+		config.UnixSocketConfig = &plugin.UnixSocketConfig{TempDir: sockets}
+	} else {
+		cmd := exec.Command(a.Binary)
+		cmd.Dir = dir
+		cmd.Env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin"}
+		config.Cmd = cmd
+		config.SecureConfig = &plugin.SecureConfig{Checksum: sum, Hash: sha256.New()}
+	}
+	client := plugin.NewClient(config)
 	defer func() {
 		if a.silo == nil {
 			client.Kill()

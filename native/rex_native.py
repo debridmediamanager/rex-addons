@@ -113,7 +113,21 @@ def catalog(cache, source):
     return json.loads(package(cache, url, digest))["plugins"]
 
 
+# Linux glibc image that runs every pinned Silo catalog binary (see the
+# catalogs test). Sandboxed plugins get only their binary, state and sockets.
+SILO_IMAGE = (
+    "rust@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6"
+)
+DIGEST = r"(?:[a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}"
+
+
 def silo(cache, root, entry):
+    require(
+        not {"trusted", "sandbox"} & entry.get("worker", {}).keys(),
+        "Set trusted or image on the Silo entry, not in worker",
+    )
+    trusted = entry.get("trusted", False)
+    require(type(trusted) is bool, "trusted must be a boolean")
     plugin = name(entry["plugin"])
     version = name(entry["version"])
     matches = [
@@ -131,7 +145,7 @@ def silo(cache, root, entry):
     path = root / "bin" / digest
     path.parent.mkdir(parents=True, exist_ok=True)
     write(path, data, 0o500)
-    return {
+    worker = {
         **entry.get("worker", {}),
         "kind": "silo",
         "plugin": plugin,
@@ -139,6 +153,23 @@ def silo(cache, root, entry):
         "sha256": digest,
         "binary": str(path),
     }
+    if trusted:
+        # Legacy direct execution with the worker's own permissions.
+        require(
+            "image" not in entry and not entry.get("online"),
+            "A trusted Silo program runs without a sandbox",
+        )
+        worker["trusted"] = True
+        return worker
+    image = entry.get("image", SILO_IMAGE)
+    require(re.fullmatch(DIGEST, image), "Pin the Silo sandbox image by digest")
+    # The worker never pulls, so a missing image fails closed at launch.
+    try:
+        docker("image", "inspect", "--format", "{{.Id}}", image)
+    except subprocess.CalledProcessError:
+        docker("pull", image)
+    worker["sandbox"] = {"image": image, "network": "none"}
+    return worker
 
 
 def unpack(data, folder):
@@ -553,6 +584,20 @@ class Engine(Runtime):
         wait(lambda: request(self.url + "/settings", {}))
 
 
+def silo_network(stack, root):
+    net = "rex-silo-" + hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+    docker("network", "create", net)
+
+    def remove():
+        # An abruptly killed worker can leave its container attached.
+        for c in docker("ps", "-aq", "--filter", "network=" + net).split():
+            docker("rm", "-f", c)
+        docker("network", "rm", net)
+
+    stack.callback(remove)
+    return net
+
+
 def stop_process(proc):
     if proc.poll() is None:
         proc.terminate()
@@ -580,7 +625,14 @@ def setup(stack, config, state, cache):
         root = state / ("instance-" + key)
         private(root)
         if kind == "silo":
-            entries[key] = silo(cache, root, spec)
+            entries[key] = entry = silo(cache, root, spec)
+            online = spec.get("online", False)
+            require(isinstance(online, bool), "online must be a boolean")
+            if online:
+                # A dedicated bridge instead of none. It reaches the internet and
+                # the LAN, including rex, so restrict egress separately.
+                net = silo_network(stack, root)
+                entry["sandbox"]["network"] = net
             continue
         require(isinstance(spec.get("online", False), bool), "online must be a boolean")
         if kind in ("stremio-runtime", "stream-server", "archives"):

@@ -221,86 +221,55 @@ def catalogs(root, cache):
                 "worker": {"allow": ["manifest", "HttpRoutes.Handle"]},
             }
             entry = silo(cache, packages, spec)
-            entry["binary"] = "/packages/bin/" + entry["sha256"]
             entries[key] = entry
     check(len(entries) == 18, "Unexpected catalog count")
-    cfg = root / "config.json"
-    cfg.write_text(json.dumps({"installations": entries}))
-    cfg.chmod(0o600)
-    data = root / "platforms"
-    data.mkdir(mode=0o700)
-    binary = Path(os.environ["REX_PLATFORMS_BIN"]).resolve()
+    loaded = {}
+    sizes = {}
+    # Use the supervisor's actual per-installation sandbox. Limit concurrency so
+    # the complete catalog also runs on small machines.
     with worker.manager(root) as api:
-        container = command(
-            "docker",
-            "run",
-            "-d",
-            "--network",
-            "none",
-            "--read-only",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--pids-limit=512",
-            "--memory=1g",
-            "--tmpfs",
-            "/tmp:rw,noexec,nosuid,size=64m",
-            "--user",
-            f"{os.getuid()}:{os.getgid()}",
-            "-v",
-            f"{packages}:/packages:ro",
-            "-v",
-            f"{cfg}:/config.json:ro",
-            "-v",
-            f"{binary}:/worker:ro",
-            "-v",
-            f"{data}:/data",
-            RUST,
-            "/worker",
-            "-config",
-            "/config.json",
-            "-data",
-            "/data",
-        )
-        try:
-            eventually(api.listing)
-            loaded = {}
-            for key, entry in entries.items():
-                try:
-                    m = api.call(key, "manifest")
-                except Exception as exc:
-                    raise AssertionError("Manifest failed for " + key) from exc
-                check(
-                    m["pluginId"] == key and m["version"] == entry["version"],
-                    "Wrong SDK identity",
-                )
-                loaded[key] = m["version"]
-            sizes = {}
-            for key, path in [
-                ("silo.auth.ldap", "/assets/ldap.svg"),
-                ("silo.auth.oidc", "/assets/sso.svg"),
-            ]:
-                result = api.call(key, "HttpRoutes.Handle", method="GET", path=path)
-                body = base64.b64decode(result["body"])
-                check(
-                    result["statusCode"] == 200
-                    and b"<svg" in body
-                    and b"</svg>" in body,
-                    "Missing icon",
-                )
-                check(
-                    api.call(
-                        key,
-                        "HttpRoutes.Handle",
-                        method="GET",
-                        path="/assets/missing.svg",
-                    )["statusCode"]
-                    == 404,
-                    "Missing route returned success",
-                )
-                sizes[key] = len(body)
-            return {"loaded": loaded, "svg_bytes": sizes}
-        finally:
-            command("docker", "rm", "-fv", container)
+        names = list(entries)
+        for offset in range(0, len(names), 3):
+            batch = {key: entries[key] for key in names[offset : offset + 3]}
+            with worker.worker(root, api, batch):
+                for key, entry in batch.items():
+                    try:
+                        m = api.call(key, "manifest")
+                    except Exception as exc:
+                        raise AssertionError("Manifest failed for " + key) from exc
+                    check(
+                        m["pluginId"] == key and m["version"] == entry["version"],
+                        "Wrong SDK identity",
+                    )
+                    loaded[key] = m["version"]
+                    routes = {
+                        "silo.auth.ldap": "/assets/ldap.svg",
+                        "silo.auth.oidc": "/assets/sso.svg",
+                    }
+                    if key not in routes:
+                        continue
+                    result = api.call(
+                        key, "HttpRoutes.Handle", method="GET", path=routes[key]
+                    )
+                    body = base64.b64decode(result["body"])
+                    check(
+                        result["statusCode"] == 200
+                        and b"<svg" in body
+                        and b"</svg>" in body,
+                        "Missing icon",
+                    )
+                    check(
+                        api.call(
+                            key,
+                            "HttpRoutes.Handle",
+                            method="GET",
+                            path="/assets/missing.svg",
+                        )["statusCode"]
+                        == 404,
+                        "Missing route returned success",
+                    )
+                    sizes[key] = len(body)
+    return {"loaded": loaded, "svg_bytes": sizes, "sandboxed": len(loaded)}
 
 
 def managed(root, cache):

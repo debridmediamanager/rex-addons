@@ -4,7 +4,7 @@ Use these cases as reference behavior when adding a new runtime to rex-addons. A
 
 ## Run
 
-Use an isolated Linux amd64 machine with a local Docker Engine, access to container bridge IPs, Python 3.10+, FFmpeg with libx264, ffprobe and outbound HTTPS. Run as a non-root user with Docker access. The Silo tests build Go code in Docker. The full run also needs a rex executable and the community submodule. Build the production worker with Go 1.27 for the three `platforms` suites.
+Use an isolated Linux amd64 machine with a local Docker Engine, access to container bridge IPs, Python 3.10+, FFmpeg with libx264, ffprobe and outbound HTTPS. Run as a non-root user with Docker access. The Silo tests build Go code in Docker. The full run also needs a rex executable and the community submodule. Build the production worker with Go 1.27 for the `platforms` suites.
 
 From the repository root, build the host and point the harness at all three executables.
 
@@ -42,6 +42,7 @@ Each case reports its scope, outcome, duration and observations. Failed setup bl
 | `rex-engines` | Community Stremio addon with an isolated test server | Page a filtered catalog and play real media through torrent and ZIP delegation. The engine is a protocol fixture. No peer traffic or archive extraction. |
 | `platforms` | Jellyfin and Emby through the worker | Run the segment task and read segments and reports. Drive a rex playback timeline into Emby Playback Reporting and an isolated Stremio event receiver, checking user isolation and library batches. Copy a rex movie from Emby with explicit library and quota grants, compare every byte and run Jellyfin segment and subtitle plugins on the copy. |
 | `platforms-public` | Public Stremio services through the worker | Read Cinemeta, OpenSubtitles and Public Domain Movies through the authenticated host. |
+| `platforms-sandbox` | A probe plugin built from [`silo/probe`](silo/probe/main.go) through the worker | Run the probe sandboxed and as a trusted control. The control must see the worker config, a neighbor's state and a loopback listener. The sandboxed probe must see none of them, have only `lo`, no capabilities, `no-new-privileges` and writes only in its state and socket directories, and still deliver its result through the callback broker before and after restart. Inspect the live container's mounts, network and security options. Refuse a wrong digest and a missing image, and remove containers when the worker stops. |
 | `platforms-silo` | Silo SDK example, Autoscan Arr and Ebook Metadata through the worker | Check callback delivery across restart, digest rejection, operation grants, durable scan acknowledgements and a live Open Library lookup. |
 
 The native Silo cases use a separate reference client. Both paths use a local Arr service fixture. Native Emby history uses a test client. The worker test derives events from sessions observed in rex. No physical player is involved.
@@ -55,7 +56,7 @@ The native Silo cases use a separate reference client. Both paths use a local Ar
 
 ## Extended native tests
 
-Use the same three binaries as above. Run the following tests explicitly. The managed test provisions Emby twice with the same state and generated credentials, checks Playback Reporting through the authenticated platform API, reads rex bytes on both runs and verifies cleanup. The catalog test executes all 18 pinned Linux amd64 programs inside a network-disabled worker container. It verifies SDK identities and reads LDAP and OIDC SVG assets and missing routes. This does not exercise login or every method.
+Use the same three binaries as above. Run the following tests explicitly. The managed test provisions Emby twice with the same state and generated credentials, checks Playback Reporting through the authenticated platform API, reads rex bytes on both runs and verifies cleanup. The catalog test executes all 18 pinned Linux amd64 programs in separate network-disabled containers. It verifies SDK identities and reads LDAP and OIDC SVG assets and missing routes. This does not exercise login or every method.
 
 ```sh
 python3 -B -m unittest discover -s tests/platforms -p test_native.py
@@ -73,3 +74,13 @@ python3 -B tests/platforms/run.py --suite stream-server --suite rust-engine --su
 ```
 
 Each torrent suite creates a generated film, a local Stremio addon and a tracker with one libtorrent seed. The test verifies an internal-only Docker network, a zero initial upload count, the complete returned movie, first and last byte ranges through rex and an actual peer payload transfer. The seed has DHT, local discovery and port mapping disabled. No public swarm is involved. The archive suite runs the separate libarchive helper. It checks full movies and seeks for ZIP, TAR, TGZ and 7z, a nested text member from a pinned [RAR fixture](https://github.com/markokr/rarfile/tree/d2f7df6fc843dae356fd6b0a85971dc36fd6e757/test/files), origin denial, redirect refusal and quota rejection. It does not claim that upstream streaming servers can read these archives themselves.
+
+## Cross-source checks
+
+Run `python3 -B tests/platforms/run.py --suite extensions` against a rex build with the extension API. The suite uses temporary grant files, a generated video, and test-only accounts.
+
+- Search and apply OpenSubtitles v3 through the Stremio addon to a film and an episode supplied by an unrelated feed. Check the provider name and downloaded dialogue, turn off the provider, verify that new searches omit it, and read the selected track and original video again.
+- Stop the worker during playback, submit a paused seek, resume and stop, then restart it. Compare Stremio player and library actions with the Emby Playback Reporting database. Check for duplicate sessions and another viewer's events.
+- Use Jellyfin's Chapter Segments Provider on an exact staged copy. Verify the intro and credits in rex, withdraw them, import again and revoke the grant.
+
+The `platforms-sandbox` suite checks an isolated Silo program against the same program in explicit trusted mode. The `catalogs` suite runs all pinned binaries in their individual network-disabled containers. An SDK identity check alone establishes no other plugin behavior.

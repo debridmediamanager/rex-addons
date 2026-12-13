@@ -66,7 +66,7 @@ def prepare(root, cache):
         GO,
         "sh",
         "-ec",
-        "go build -mod=readonly -o /out/hello github.com/Silo-Server/silo-plugin-sdk/examples/hello-runtime-host && go test -mod=readonly -c -o /out/tests .",
+        "go build -mod=readonly -o /out/hello github.com/Silo-Server/silo-plugin-sdk/examples/hello-runtime-host && go build -mod=readonly -o /out/probe ./probe && go test -mod=readonly -c -o /out/tests .",
         timeout=600,
     )
     return {"sdk": "0.40.0"}

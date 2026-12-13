@@ -50,6 +50,8 @@ func (a *App) project(ctx context.Context, c Call) (any, error) {
 			return object{"state": "idle"}, nil
 		}
 		return p.state, nil
+	case "importMarkers", "withdrawMarkers":
+		return a.contribute(ctx, c)
 	case "list", "stage":
 	default:
 		return nil, invalid
@@ -67,10 +69,13 @@ func (a *App) project(ctx context.Context, c Call) (any, error) {
 	files := []movieFile{}
 	total := 0
 	err := a.each(ctx, nil, func(l *pb.Library, r record) {
-		if l.MediaType != "movie" || !digits.MatchString(r.RatingKey) || (q.RatingKey != "" && q.RatingKey != r.RatingKey) || !strings.Contains(strings.ToLower(r.Title), strings.ToLower(q.Query)) {
+		if !digits.MatchString(r.RatingKey) || (q.RatingKey != "" && q.RatingKey != r.RatingKey) || !strings.Contains(strings.ToLower(r.Title), strings.ToLower(q.Query)) {
 			return
 		}
-		for _, m := range r.Media {
+		for index, m := range r.Media {
+			if a.Markers != nil && (index != 0 || len(m.Part) != 1) {
+				continue
+			}
 			for _, part := range m.Part {
 				id := fmt.Sprint(part.ID)
 				if !digits.MatchString(id) || (q.Part != "" && id != q.Part) || part.Size <= 0 || !videoExt.MatchString(part.Container) {
@@ -118,7 +123,15 @@ func (a *App) project(ctx context.Context, c Call) (any, error) {
 	if err != nil {
 		return nil, invalid
 	}
-	left := a.QuotaBytes
+	revision := ""
+	if a.Markers != nil {
+		e, err := a.edition(ctx, f.RatingKey, f.Part)
+		if err != nil {
+			return nil, err
+		}
+		revision = e.Revision
+	}
+	left := a.QuotaBytes - int64(len(revision))
 	err = filepath.WalkDir(dir, func(_ string, e os.DirEntry, err error) error {
 		if err != nil || e.Type()&os.ModeSymlink != 0 {
 			return denied
@@ -144,7 +157,7 @@ func (a *App) project(ctx context.Context, c Call) (any, error) {
 	a.w.background(func() {
 		defer cancel()
 		state := "ready"
-		if err := a.copyMovie(job, f, info, dest); err != nil {
+		if err := a.copyMovie(job, f, info, dest, revision); err != nil {
 			state = "failed"
 			if job.Err() == context.Canceled {
 				state = "cancelled"
@@ -159,7 +172,7 @@ func (a *App) project(ctx context.Context, c Call) (any, error) {
 	return p.state, nil
 }
 
-func (a *App) copyMovie(ctx context.Context, f movieFile, info []byte, dest string) error {
+func (a *App) copyMovie(ctx context.Context, f movieFile, info []byte, dest, revision string) error {
 	tmp, err := os.MkdirTemp(a.w.root, ".copy-")
 	if err != nil {
 		return err
@@ -194,6 +207,15 @@ func (a *App) copyMovie(ctx context.Context, f movieFile, info []byte, dest stri
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if revision != "" {
+		e, err := a.edition(ctx, f.RatingKey, f.Part)
+		if err != nil || e.Revision != revision {
+			return conflict
+		}
+		if err = os.WriteFile(filepath.Join(tmp, ".rex-revision"), []byte(revision), 0600); err != nil {
+			return err
+		}
 	}
 	return os.Rename(tmp, dest)
 }

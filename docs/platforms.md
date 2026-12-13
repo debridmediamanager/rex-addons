@@ -46,12 +46,12 @@ The results contain catalog metadata. To add titles to Plex, configure the separ
 
 ### Docker
 
-The Linux image includes the worker. Merge these settings into the [Compose example](../README.md#in-docker-on-linux). Create `private-worker` with mode 0700 and `platforms.json` with mode 0600, both owned by UID 1000. Supply the management token through your environment. Mount any trusted Silo binaries read-only in the worker and use their absolute container paths.
+The Linux image includes the worker. Merge these settings into the [Compose example](../README.md#in-docker-on-linux). Create `private-worker` with mode 0700 and `platforms.json` with mode 0600, both owned by UID 1000. Supply the management token through your environment. This worker has no Docker access and cannot sandbox Silo programs. Mount only binaries you trust read-only, use their absolute container paths and mark them `"trusted": true`. Never mount the Docker socket into it.
 
 ```yaml
 services:
   rex-addons:
-    image: ghcr.io/debridmediamanager/rex-addons:0.16.0
+    image: ghcr.io/debridmediamanager/rex-addons:0.17.0
     network_mode: host
     environment:
       REX_ADDONS_TOKEN: ${REX_ADDONS_TOKEN:?set the management token}
@@ -60,7 +60,7 @@ services:
       - ./rex-addons:/data
       - ./private-worker:/worker:ro
   rex-platforms:
-    image: ghcr.io/debridmediamanager/rex-addons:0.16.0
+    image: ghcr.io/debridmediamanager/rex-addons:0.17.0
     user: "1000:1000"
     network_mode: host
     entrypoint: ["/usr/local/bin/rex-platforms"]
@@ -70,7 +70,7 @@ services:
       - ./platforms.json:/etc/platforms.json:ro
 ```
 
-**Trust boundary.** Anyone with the management token and local API access, or access to the worker socket, can run all granted operations. Use a private account and separate worker environments for different trust levels. A native plugin can read files and contact services available to its OS user. Digest verification, a clean environment and broker permissions do not sandbox a program. Only run binaries you trust. Keep the socket, credentials, state and backups private.
+**Trust boundary.** Anyone with the management token and local API access, or access to the worker socket, can run all granted operations. Use a private account and separate worker environments for different trust levels. A sandboxed Silo program (see [Silo](#silo)) sees only its own binary, state and sockets. A program marked `trusted` can read files and contact services available to the worker's OS user. Digest verification, a clean environment and broker permissions do not sandbox it. Keep the socket, credentials, state and backups private.
 
 ## Operations
 
@@ -104,17 +104,24 @@ For Jellyfin use `addon-jellyfin` and its matching connection. Automatic mapping
 
 The worker polls sessions every second, ignores sessions already open at startup and stops at the last observed position. Short transitions can be missed. Failures are recorded without retry. A byte probe alone produces no event. Library additions and watched changes are separate, explicit operations.
 
+Instead of polling, an installation can read rex's extension journal: add `"journalToken"` to its `watch`, holding the token whose SHA-256 the rex operator put in `REX_EXTENSION_GRANTS` with the `events` permission for this viewer and section. Give each installation its own grant. The first read starts at the journal's end, so nothing earlier is replayed. The worker keeps its position in its private state and continues from it after a restart. Events of other viewers are skipped. `resume` and `seek` are sent as the receivers' existing `start` or `pause`, and a Stremio installation with the separate `library` permission receives explicit `watched` and `unwatched` actions. Other destinations receive playback only. Silo receives the journal's event id as `eventId`. Each delivery is booked before it is sent and never retried. A failure is recorded as `failed` when nothing left the worker, otherwise as `uncertain`, as is a delivery interrupted by a restart. A rejected token or an unreachable rex is recorded as a `journal` event, and the worker keeps trying the journal without falling back to polling. If rex no longer has the stored position, the worker records the gap and starts again at the end.
+
 ## Silo
 
-Install a trusted executable for the worker's CPU and record its SHA-256 from a verified release. Add an installation like this one, replacing the path and digest.
+Install an executable for the worker's CPU and record its SHA-256 from a verified release. Add an installation like this one, replacing the path and digest. Every Silo installation states how it runs: with `sandbox` or with `"trusted": true`. The worker refuses one with neither.
 
 ```json
 {
   "kind":"silo", "plugin":"silo.autoscan.arr", "version":"0.1.4",
   "binary":"/opt/plugins/autoscan-arr", "sha256":"REPLACE_WITH_64_HEX_DIGITS",
+  "sandbox":{"image":"rust@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6"},
   "configure":{}, "allow":["manifest","poll","ack","restart","events"]
 }
 ```
+
+**Sandbox.** The worker starts each sandboxed installation as its own Docker container, as the worker's non-root user with no capabilities, `no-new-privileges`, a read-only root, private IPC and limits of 512 MiB and 256 processes. The container receives only three mounts: the executable read-only, the installation's `run-<name>` state directory as `HOME` and a private socket directory for go-plugin and its callback broker. It does not get the worker config, other installations, rex, the Docker socket or the worker's environment. `network` defaults to `none`, which also cuts it off from rex and the LAN. Set an existing Docker network name only for a plugin that must reach a service, and restrict that network's egress separately. A bridge network can reach the host and the LAN. `memoryMB` and `pids` override the limits.
+
+Pin `image` by digest. The worker never pulls it, so run `docker pull` with the same reference first. The example image runs all pinned catalog programs. The worker user needs access to a local Docker Engine. A Docker user can have root-equivalent access, so keep the worker account private. The worker refuses to sandbox as root. It never falls back to direct execution: a missing CLI or image, a digest mismatch or a plugin that advertises anything but a socket in its private directory returns 502. Plugins built against a go-plugin release without `PLUGIN_UNIX_SOCKET_DIR` support cannot run sandboxed. With `"trusted": true` and no `sandbox`, the worker runs the program directly with its own permissions, as before.
 
 The first operation starts the program over go-plugin gRPC. The worker checks its identity and API v1, binds selected broker callbacks and sends the optional Configure request. Grant each [SDK v0.40.0](https://github.com/Silo-Server/silo-plugin-sdk/tree/v0.40.0) capability as `Service.Method`, e.g. `MetadataProvider.Search`. Arguments and results use protobuf JSON. A method appearing in `siloMethods` means the worker knows its schema. A plugin must still implement it. Use `restart` to stop and relaunch the plugin.
 
@@ -135,8 +142,24 @@ Use an installation of kind `projection` when a plugin needs a seekable file on 
 }
 ```
 
-1. Name the installation `scanner`. Run `list` with `{"query":"Orbit","offset":0}`. Each page lists up to 100 movie parts with a known size and supported video container.
+1. Name the installation `scanner`. Run `list` with `{"query":"Orbit","offset":0}`. Each page lists up to 100 movie or episode parts with a known size and supported video container.
 2. Run `stage` with both IDs from the result, e.g. `{"ratingKey":"100000","part":"1000000"}`. This authorizes a full download. One copy runs at a time per installation, with a six-hour deadline. Use `status` to check for `ready`, `failed` or `cancelled`. Use `cancel` to interrupt an active copy. The current status resets at worker restart. Use `events` for prior outcomes.
-3. Mount **only** `private-worker/media-scanner` read-only into a dedicated Jellyfin or Emby scanner running under the same numeric UID. Create a movies library there and scan it. Each complete folder contains the original movie and a movie.nfo with rex's title, plot and available year. Keep the scanner library outside any import back into rex to avoid a loop.
+3. Mount **only** `private-worker/media-scanner` read-only into a dedicated Jellyfin or Emby scanner running under the same numeric UID. Create a movies library there and scan it. Each complete folder contains the original file and a movie.nfo with rex's title, plot and available year. Keep the scanner library outside any import back into rex to avoid a loop.
 
 The worker refuses unknown sections or mismatched IDs, missing or different content lengths, overwrites and copies exceeding quota. It never schedules a copy. Existing copies stay on disk even if a grant is revoked. Remove them manually when finished. An abrupt process kill can leave an unfinished `.copy-*` directory outside the media mount. Check free disk space before copying again. Keep each trust group in a separate worker directory.
+
+### Publish scan results
+
+For a scanner with read-only access to `media-scanner` at `/media/Lab`, give a Jellyfin installation named `analysis` the `readSegments` permission. Add these settings to the projection installation before staging a new copy.
+
+```json
+{
+  "kind": "projection", "libraries": ["3"], "quotaBytes": 53687091200,
+  "allow": ["list", "stage", "status", "importMarkers", "withdrawMarkers"],
+  "markers": {"jellyfin": "analysis", "mount": "/media/Lab", "token": "<extension token>"}
+}
+```
+
+Create a separate grant in rex with `media` and `markers` for section 3. Keep the token in the private worker configuration. The worker still uses its top-level rex connection for the library listing and byte copy. It checks the media revision before and after the copy and saves a receipt in the staged folder. This mode lists only single-Part primary versions. TV sections list the episodes, and the scanner sees each episode as an independent video with movie NFO metadata.
+
+After Jellyfin scans the copy, call `importMarkers` with `{"ratingKey":"100000","part":"1000000","item":"<Jellyfin item ID>"}`. The worker matches the scanner path and saved revision, converts Intro and Outro ticks to milliseconds, and replaces this installation's set. An empty scan leaves existing results alone. Call `withdrawMarkers` with the same rating key and Part before deleting the copy. Removing the grant hides the contribution immediately. A changed file needs a fresh scan. Use a fresh projection directory or remove the old completed copy first.

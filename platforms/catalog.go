@@ -95,6 +95,10 @@ func (a *App) each(ctx context.Context, ids []string, visit func(*pb.Library, re
 				}
 			}
 			path := fmt.Sprintf("/library/sections/%s/all?includeGuids=1&X-Plex-Container-Start=%d&X-Plex-Container-Size=100", l.Id, start)
+			// A TV section lists shows by default. Only the scanner needs its playable leaves.
+			if a.Kind == "projection" && l.MediaType == "tv" {
+				path += "&type=4"
+			}
 			if e := a.w.get(ctx, path, &res); e != nil {
 				return e
 			}

@@ -13,7 +13,7 @@ from rex_native import Media
 
 
 class Server(Media):
-    def __init__(self, path, cache, emby=False, film=None):
+    def __init__(self, path, cache, emby=False, film=None, library=None):
         self.film = film or make_film(path / "movies")
         if emby:
             self.film.with_suffix(".nfo").write_text(
@@ -21,7 +21,9 @@ class Server(Media):
             )
         kind = "emby" if emby else "jellyfin"
         entry = json.loads((NATIVE / "servers.json").read_text())[kind]
-        entry["libraries"] = {"Lab": {"type": "movies", "path": str(self.film.parent)}}
+        entry["libraries"] = {
+            "Lab": {"type": "movies", "path": str(library or self.film.parent)}
+        }
         super().__init__(path / "native", kind, "lab", cache, entry)
         self.password = secrets.token_hex(18)
         self.headers = {

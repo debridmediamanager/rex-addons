@@ -19,6 +19,8 @@ type Watch struct {
 	User   string
 	Items  map[string]Mapping
 	Source string
+	// JournalToken opts this installation into rex's extension journal instead of session polling.
+	JournalToken string
 }
 type session struct {
 	SessionKey           any
@@ -40,6 +42,9 @@ func (a *App) validWatch() bool {
 		return false
 	}
 	if len(a.Watch.Items) == 0 && a.Watch.Source == "" {
+		return false
+	}
+	if a.Watch.JournalToken != "" && !validJournalToken(a.Watch.JournalToken) {
 		return false
 	}
 	for k, m := range a.Watch.Items {
@@ -97,17 +102,25 @@ func (a *App) mapping(ctx context.Context, s session) (Mapping, bool) {
 	return Mapping{}, false
 }
 func (a *App) notify(ctx context.Context, t tracked, action string) {
+	sent, err := a.send(ctx, t, action, nonce())
+	if sent {
+		a.store.record("playback", object{"action": action, "success": err == nil, "positionMs": t.position})
+	}
+}
+
+// send delivers one playback action; sent is false when the receiver takes no such action.
+func (a *App) send(ctx context.Context, t tracked, action, eventID string) (sent bool, err error) {
 	var c Call
 	switch a.Kind {
 	case "stremio":
 		if action == "progress" {
-			return
+			return false, nil
 		}
 		c.Op = "player"
 		c.Args, _ = json.Marshal(resource{ID: t.ID, Type: t.Type, Extra: map[string]string{"action": action, "currentTime": strconv.FormatInt(t.position, 10), "duration": strconv.FormatInt(t.duration, 10)}})
 	case "silo":
 		c.Op = "EventConsumer.HandleEvent"
-		c.Args, _ = json.Marshal(object{"eventId": nonce(), "eventName": "rex.playback." + action, "payload": object{"id": t.ID, "type": t.Type, "positionMs": t.position, "durationMs": t.duration, "session": t.token}})
+		c.Args, _ = json.Marshal(object{"eventId": eventID, "eventName": "rex.playback." + action, "payload": object{"id": t.ID, "type": t.Type, "positionMs": t.position, "durationMs": t.duration, "session": t.token}})
 	default:
 		c.Op = "POST /Sessions/Playing"
 		if action == "stop" {
@@ -117,8 +130,8 @@ func (a *App) notify(ctx context.Context, t tracked, action string) {
 		}
 		c.Args, _ = json.Marshal(object{"body": object{"ItemId": t.ID, "MediaSourceId": t.MediaSource, "PlaySessionId": t.token, "PositionTicks": t.position * 10000, "IsPaused": action == "pause", "CanSeek": true, "PlayMethod": "DirectPlay"}})
 	}
-	_, err := a.call(ctx, c)
-	a.store.record("playback", object{"action": action, "success": err == nil, "positionMs": t.position})
+	_, err = a.call(ctx, c)
+	return true, err
 }
 
 // Track observed user sessions, never HTTP reads. A failed poll cannot end a session.

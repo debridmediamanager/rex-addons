@@ -2,7 +2,7 @@
 
 Use this optional Linux supervisor on a dedicated machine or VM. It runs the original Jellyfin and Emby servers, installs selected Silo binaries for [rex-platforms](../docs/platforms.md) and can start a Stremio streaming server and an archive service. Each native server has an independent database, configuration and network. The supervisor can also start a dedicated rex-addons process that imports libraries into an existing rex.
 
-**Only install trusted code.** Silo executables run with the worker user's permissions, including access that user has to Docker. The managed JS imports receive server administrator tokens. A Docker user may have root-equivalent access. Keep the supervisor, Docker, the native server addresses and the management API private. Never mount a Docker socket into an addon. Treat state, logs and backups as sensitive.
+**Only install trusted code.** Silo executables run in their own network-disabled containers unless marked `trusted`. A trusted one runs with the worker user's permissions, including access that user has to Docker. The managed JS imports receive server administrator tokens. A Docker user may have root-equivalent access. Keep the supervisor, Docker, the native server addresses and the management API private. Never mount a Docker socket into an addon. Treat state, logs and backups as sensitive.
 
 ## Try a native server
 
@@ -59,6 +59,8 @@ List the pinned catalogs using `python3 native/rex_native.py --state "$dir/run" 
 ```
 
 Review all routes a plugin exposes before granting `HttpRoutes.Handle`. A manifest alone grants no operations. Native authentication providers do not change Plex authentication.
+
+Each Silo entry runs [sandboxed](../docs/platforms.md#silo) by default: its own container with only the binary, its state and its sockets, and no network. The supervisor pulls the pinned default image at startup. An explicit `image` must be pinned by digest. Set `online: true` for a program that must reach a service. It then gets a dedicated Docker bridge network, which can reach the internet, the LAN and rex, so restrict its egress separately. Set `trusted: true` instead to run a program directly as the worker user, without a container.
 
 ## Stremio engines
 

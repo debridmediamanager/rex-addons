@@ -34,9 +34,12 @@ type Config struct {
 }
 type Server struct{ URL, Token string }
 type Install struct {
+	Markers                         *MarkerBridge
 	Kind, URL, Token                string
 	Allow                           []string
 	Binary, SHA256, Plugin, Version string
+	Trusted                         bool
+	Sandbox                         *Sandbox
 	Configure                       raw
 	Callbacks                       []string
 	Peers                           []string
@@ -106,13 +109,16 @@ func newWorker(ctx context.Context, c Config, root string) (*Worker, error) {
 			return nil, invalid
 		}
 		i.URL = strings.TrimRight(i.URL, "/")
+		if m := i.Markers; m != nil && (i.Kind != "projection" || m.Token == "" || !idPattern.MatchString(m.Jellyfin) || !strings.HasPrefix(m.Mount, "/") || strings.Contains(m.Mount, "..")) {
+			return nil, invalid
+		}
 		switch i.Kind {
 		case "projection":
 			if c.Rex.URL == "" || i.QuotaBytes <= 0 || len(i.Libraries) == 0 {
 				return nil, invalid
 			}
 		case "silo":
-			if !filepath.IsAbs(i.Binary) || len(i.SHA256) != 64 || i.Plugin == "" || i.Version == "" {
+			if _, err := i.siloMode(); err != nil || !filepath.IsAbs(i.Binary) || len(i.SHA256) != 64 || i.Plugin == "" || i.Version == "" {
 				return nil, invalid
 			}
 		case "jellyfin", "emby", "stremio", "stremio-legacy":
@@ -265,7 +271,9 @@ func (w *Worker) background(fn func()) {
 }
 func (w *Worker) start() {
 	for _, a := range w.apps {
-		if a.Watch != nil {
+		if a.Watch != nil && a.Watch.JournalToken != "" {
+			w.background(a.journal)
+		} else if a.Watch != nil {
 			w.background(a.watch)
 		}
 		for n, j := range a.Jobs {

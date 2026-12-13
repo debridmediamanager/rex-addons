@@ -1,0 +1,209 @@
+"""Run one or more independent native and rex compatibility suites."""
+
+import argparse
+import json
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
+
+import bridge
+import native
+import silo_runner
+import stremio
+from servers import Server
+
+SUITES = (
+    "jellyfin",
+    "emby",
+    "stremio",
+    "silo",
+    "silo-ebook",
+    "rex-jellyfin",
+    "rex-stremio",
+    "rex-live",
+)
+
+
+class Report:
+    def __init__(self):
+        self.rows = []
+
+    def case(self, name, fn, *args):
+        start = time.monotonic()
+        row = {"case": name}
+        if name.endswith((".setup", ".cleanup", ".build")):
+            row["scope"] = "infrastructure"
+        elif name == "rex.stremio-held":
+            row["scope"] = "known limitation"
+        elif name.startswith("rex."):
+            row["scope"] = "rex integration"
+        elif name == "silo.sdk-callback":
+            row["scope"] = "SDK example"
+        else:
+            row["scope"] = "native addon"
+        try:
+            result = fn(*args)
+            row.update(status="pass", evidence=result)
+        except Exception as error:  # noqa: BLE001 - record each case and continue
+            # Avoid leaking command arguments, auth headers or server responses.
+            detail = type(error).__name__
+            if isinstance(
+                error,
+                (AssertionError, TimeoutError, HTTPError, KeyError, FileNotFoundError),
+            ):
+                detail += " " + str(error)
+            if isinstance(error, subprocess.CalledProcessError):
+                detail += f" {error.cmd[0]} exited {error.returncode}"
+                if error.stdout and name.startswith("silo."):
+                    detail += " " + error.stdout[:800]
+            row.update(status="fail", error=detail)
+            result = None
+        row["seconds"] = round(time.monotonic() - start, 2)
+        print(
+            row["status"].upper(),
+            name,
+            "(" + row["scope"] + ")",
+            row.get("error", ""),
+            flush=True,
+        )
+        self.rows.append(row)
+        return result
+
+    def blocked(self, names, cause):
+        for name in names:
+            self.rows.append({"case": name, "status": "blocked", "dependency": cause})
+            print("BLOCKED", name, cause, flush=True)
+
+
+def media(report, root, cache, platform, cases):
+    server = None
+
+    def start():
+        nonlocal server
+        directory = root / platform
+        directory.mkdir()
+        server = Server(directory, cache, emby=platform == "emby")
+        server.start()
+        return {
+            "server": server.api("/System/Info")["Version"],
+            "plugins": native.plugins(server),
+        }
+
+    setup = platform + ".setup"
+    try:
+        if report.case(setup, start):
+            for name, fn in cases.items():
+                report.case(name, fn, server)
+        else:
+            report.blocked(cases, setup)
+    finally:
+        if server:
+            report.case(platform + ".cleanup", server.close)
+
+
+def run(report, root, cache, suites):
+    case = report.case
+    jelly = {}
+    if "jellyfin" in suites:
+        jelly.update(
+            {
+                "jellyfin.segments": native.segments,
+                "jellyfin.subtitle": native.extract,
+                "jellyfin.reports": native.reports,
+            }
+        )
+    if "rex-jellyfin" in suites:
+        jelly["rex.jellyfin-playback"] = lambda server: bridge.jellyfin(
+            root / "rex-jellyfin", server
+        )
+    if jelly:
+        media(report, root, cache, "jellyfin", jelly)
+    if "emby" in suites:
+        media(
+            report,
+            root,
+            cache,
+            "emby",
+            {"emby.nfo": native.nfo, "emby.playback-history": native.playback},
+        )
+    if "stremio" in suites:
+        case("stremio.discovery", stremio.discover)
+        case("stremio.movie-search", stremio.movie)
+        case("stremio.episodes", stremio.series)
+        case("stremio.subtitles", stremio.subtitles)
+    if {"stremio", "rex-stremio"} & suites:
+        movies = case("stremio.torrent-descriptors", stremio.torrents)
+        if "rex-stremio" in suites:
+            if movies:
+                case(
+                    "rex.stremio-held",
+                    bridge.stremio,
+                    root / "rex-stremio",
+                    stremio.PUBLIC + "manifest.json",
+                    movies["ids"],
+                )
+            else:
+                report.blocked(["rex.stremio-held"], "stremio.torrent-descriptors")
+    if "rex-live" in suites:
+        case("rex.stremio-live-tv", bridge.live_tv, root / "rex-live")
+    go = {}
+    if "silo" in suites:
+        go.update(
+            {
+                "silo.history": ("autoscan-arr", "TestAutoscan"),
+                "silo.sdk-callback": ("hello", "TestCallback"),
+            }
+        )
+    if "silo-ebook" in suites:
+        go["silo.ebook-search"] = ("metadata-ebook", "TestEbook")
+    if go:
+        if case("silo.build", silo_runner.prepare, root / "silo", cache):
+            for name, args in go.items():
+                case(name, silo_runner.exercise, root / "silo", cache, *args)
+        else:
+            report.blocked(go, "silo.build")
+
+
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--suite",
+        choices=SUITES,
+        action="append",
+        help="Repeat to combine suites. Defaults to all.",
+    )
+    parser.add_argument(
+        "--cache", type=Path, default=Path.home() / ".cache/rex-addon-tests"
+    )
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    suites = set(args.suite or SUITES)
+    signal.signal(signal.SIGTERM, interrupt)
+    report = Report()
+    started = datetime.now(timezone.utc).isoformat()
+    with TemporaryDirectory(prefix="rex-addon-tests-") as work:
+        run(report, Path(work).resolve(), args.cache.resolve(), suites)
+    passed = sum(r["status"] == "pass" for r in report.rows)
+    if args.report:
+        args.report.write_text(
+            json.dumps(
+                {"started": started, "suites": sorted(suites), "results": report.rows},
+                indent=2,
+            )
+            + "\n"
+        )
+    print(f"{passed}/{len(report.rows)} passed including setup and cleanup")
+    return int(passed != len(report.rows))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -177,6 +177,8 @@ command: ["--listen", "0.0.0.0:32410", "--advertise", "http://rex-addons:32410",
 
 The tests use the `community` submodule. Clone with `--recurse-submodules` or run
 `git submodule update --init` before `cargo test --locked`.
+The [real addon tests](tests/platforms/README.md) exercise Jellyfin, Emby, Stremio and Silo
+and identify which checks run through rex.
 
 ## License
 

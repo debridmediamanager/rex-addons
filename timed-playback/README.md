@@ -56,7 +56,7 @@ echo '{"language":"mute"}' > audio.json
 python3 rex_edits.py clean published.json audio.json movie-filtered.mkv
 ```
 
-Requires FFmpeg and ffprobe on PATH. This downloads the complete Part, needs space for the input and output together and accepts only mute or ignore rules with at least one mute. Use a new local MKV path on a filesystem with hard links. The current published sheet must match before and after the render. The renderer accepts compatible zero-origin Matroska or MP4 with up to eight channels on the chosen track. Some layouts or streams cannot be remuxed. FFmpeg errors abort publication.
+Requires FFmpeg and ffprobe on PATH. This downloads the complete Part, needs space for the input and output together and accepts only mute or ignore rules with at least one mute. Use a new local MKV path on a filesystem with hard links. The current published sheet must match before and after the render. The renderer accepts compatible zero-origin Matroska or MP4 with up to eight channels on the chosen track. Before encoding the extra track, FFmpeg fills timestamp gaps with silence or trims overlaps with a 5 ms correction threshold. Some layouts or streams cannot be remuxed. FFmpeg errors abort publication.
 
 The copy retains the original streams. **Select Filtered (FLAC)** to hear the edited track. It decodes the chosen audio and cannot carry Atmos objects or DTS-HD passthrough. Original tracks and captions remain accessible. No server library is changed by this command.
 
@@ -72,4 +72,4 @@ This first resolver requires an isolated, trusted server that already permits lo
 
 ## Verification
 
-Run `python3 test_edits.py` for imports, rules, caption handling, overlap checks and a simulated Kodi resolver. Run `python3 test_playback.py` with `REX_CHECKOUT` pointing at the server checkout, `REX_SERVER` at its matching Linux executable and both FFmpeg tools on PATH. The test uses disposable local servers. It checks generated clips, packet hashes, decoded samples, stale edits and packaging.
+Run `python3 test_edits.py` for imports, rules, caption handling, overlap checks and a simulated Kodi resolver. Run `python3 test_playback.py` with `REX_CHECKOUT` pointing at the server checkout, `REX_SERVER` at its matching Linux executable and both FFmpeg tools on PATH. The test uses disposable local servers. It replays the opening frame timestamps captured from [Kodi Wiki samples 12 and 14](https://kodi.wiki/view/Samples) against generated tones. The fixtures contain timing data only. It checks generated clips, packet hashes, decoded samples, stale edits and packaging.

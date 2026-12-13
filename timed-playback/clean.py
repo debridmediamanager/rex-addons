@@ -35,7 +35,13 @@ def mute_filter(intervals):
         right = expression(mid + 1, hi)
         return f"if(lt(t,{a / 1000:.3f}),{left},if(lt(t,{b / 1000:.3f}),0,{right}))"
 
-    return f"aeval='{expression(0, len(intervals))}':c=same"
+    # Materialize timestamp gaps before FLAC groups many short audio frames
+    # into a packet. Keep the 1 ms timestamp rounding in Matroska below the
+    # correction threshold. async=1 fills or trims without stretching audio.
+    return (
+        "aresample=async=1:first_pts=0:min_hard_comp=0.005,"
+        + f"aeval='{expression(0, len(intervals))}':c=same"
+    )
 
 
 def render(base, token, sheet, rules, destination):

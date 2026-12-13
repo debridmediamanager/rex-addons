@@ -153,6 +153,11 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
             return;
         }
     }
+    let platform = path == "/api/platforms" || path.starts_with("/api/platforms/");
+    if platform && token.is_none() {
+        let _ = request.respond(error(403, "platform access requires REX_ADDONS_TOKEN"));
+        return;
+    }
     let posters = path.starts_with("/api/posters/");
     if posters && token.is_none() {
         let _ = request.respond(error(403, "Set REX_ADDONS_TOKEN and REX_POSTERS_TOKEN to enable Posters."));
@@ -174,6 +179,7 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
         Ok((status, answer)) => json_response(status, answer),
         Err((status, message)) => error(status, &message),
     };
+    let response = if platform { response.with_header(header("Cache-Control", "no-store")) } else { response };
     let _ = request.respond(response);
 }
 
@@ -197,9 +203,12 @@ fn api(app: &Arc<App>, method: &Method, path: &str, query: &str, body: &str) -> 
     let parts: Vec<&str> = path.trim_end_matches('/').split('/').skip(2).collect();
     let text = |body: &Json, key: &str| body[key].as_str().map(str::to_string).ok_or((400, format!("give {key}")));
     match (method, parts.as_slice()) {
+        (Method::Get, ["platforms"]) => crate::platforms::call("", json!({})),
+        (Method::Post, ["platforms", id]) => crate::platforms::call(id, parse(body)?),
         (Method::Post, ["posters", action]) => crate::posters::handle(app, action, parse(body)?).map(|answer| (200, answer)),
         (Method::Get, ["status"]) => Ok((200, json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "platforms": std::env::var_os("REX_PLATFORMS_SOCKET").is_some(),
             "rex": {"url": app.rex, "reachable": app.rex_reachable()},
             "addons": app.statuses(),
         }))),

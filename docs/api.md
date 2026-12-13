@@ -52,6 +52,13 @@ JSON in and out. It answers only this device: the socket's own peer address must
   `Authorization: Bearer <token>`, else `401`. An app starting rex-addons picks a random token and
   keeps it to itself. Without it the API is open to every program on this device, and the start
   logs a `WARN` saying so; that is meant for a desktop.
+- **Platform plugins** require both a token and a worker socket in `REX_PLATFORMS_SOCKET`.
+  [Configure the worker](platforms.md) to enable `GET /api/platforms` and
+  `POST /api/platforms/{installation}` with `{"op":"manifest","args":{}}`.
+  A missing token configuration or denied grant returns 403, missing socket configuration
+  returns 503, and a failed upstream call returns 502. A state conflict returns 409.
+  Responses may contain sensitive data. The `platforms` flag in `GET /api/status`
+  indicates socket configuration. Check the directory to verify connectivity.
 - **Host.** A request whose `Host` header names anything but `127.0.0.1:<port>`,
   `localhost:<port>`, `[::1]:<port>` or the `--listen` address is `403`, token or not: that is a
   web page reaching this device through DNS rebinding.

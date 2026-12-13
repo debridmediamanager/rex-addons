@@ -5,3 +5,8 @@
 /local-files/rex-local-files.exe
 /local-files/local-files
 /local-files/local-files.exe
+
+/platforms.json
+/private-worker/
+/rex-platforms
+/platforms/platforms

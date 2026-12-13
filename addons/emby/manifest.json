@@ -1,0 +1,16 @@
+{
+  "id": "emby",
+  "name": "Emby",
+  "version": "1.0.0",
+  "host": "0.16",
+  "description": "Movies and shows from selected Emby libraries, including metadata from server plugins.",
+  "hosts": [],
+  "artwork": true,
+  "directories": [{"name": "emby-movies", "movies": "Emby Movies"}, {"name": "emby-shows", "shows": "Emby Shows"}],
+  "config": [
+    {"key": "server", "label": "Emby server URL including /emby", "type": "host", "required": true},
+    {"key": "token", "label": "Emby access token", "type": "secret", "required": true},
+    {"key": "libraries", "label": "Emby libraries to share, by exact title or ID", "type": "list", "required": true}
+  ],
+  "refresh_minutes": 360
+}

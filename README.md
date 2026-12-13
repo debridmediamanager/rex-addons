@@ -26,6 +26,7 @@ Select an addon name to browse its files, **Setup** for instructions or **Previe
 | Addon | What appears in Plex | Guide |
 | --- | --- | --- |
 | <a name="internet-archives-settings"></a><a name="shows"></a>[Internet Archive](addons/internet-archive/) | Public domain films, plus movies and shows you pick on archive.org | [Setup](addons/internet-archive/README.md) · [Preview](docs/images/internet-archive.png) |
+| [Emby](addons/emby/) | Movies and shows from selected Emby libraries | [Setup](addons/emby/README.md) |
 | [Local Files](addons/local-files/) | Movies and TV episodes from folders on your computer or NAS | [Setup](addons/local-files/README.md) · [Preview](docs/images/local-files.png) |
 | [Posters](addons/posters/) | Custom artwork, AI restyles and badges for existing movies, shows and seasons | [Setup](addons/posters/README.md) · [Preview](docs/images/posters/editor.webp) |
 | [zurg 1.x](addons/zurg/) | Real-Debrid movies and TV episodes from a zurg 1.x server | [Setup](addons/zurg/README.md) · [Preview](docs/images/zurg.png) |
@@ -125,7 +126,7 @@ services:
     volumes:
       - ./rex:/config
   rex-addons:
-    image: ghcr.io/debridmediamanager/rex-addons:0.15.0
+    image: ghcr.io/debridmediamanager/rex-addons:0.16.0
     restart: unless-stopped
     network_mode: host
     volumes:
@@ -169,6 +170,13 @@ command: ["--listen", "0.0.0.0:32410", "--advertise", "http://rex-addons:32410",
   If you intended the change, force a sync. Changing an addon's settings also forces a sync.
   If the next refresh omits exactly the same titles, rex-addons moves them to the trash.
   Live channels are deleted immediately when removed.
+
+## Platform plugins
+
+Use the optional [Linux worker](docs/platforms.md) to run Silo programs, search Stremio
+addons and call plugin APIs on Jellyfin and Emby servers. You can also send playback
+events from a specific rex viewer to a configured plugin. These features start disabled
+and require a management token.
 
 ## Writing addons
 

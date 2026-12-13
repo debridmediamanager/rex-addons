@@ -1,0 +1,40 @@
+{
+  "ratingKey": "100000",
+  "key": "/library/metadata/100000",
+  "guid": "local://100000",
+  "type": "movie",
+  "title": "Orbit from NFO",
+  "summary": "The paper observatory",
+  "duration": 12023,
+  "addedAt": 1797180835,
+  "Media": [
+    {
+      "id": 10000000,
+      "duration": 12023,
+      "bitrate": 1246,
+      "width": 480,
+      "height": 270,
+      "aspectRatio": 1.78,
+      "audioChannels": 1,
+      "audioCodec": "aac",
+      "videoCodec": "h264",
+      "videoResolution": "sd",
+      "container": "mkv",
+      "videoFrameRate": "24p",
+      "audioProfile": "lc",
+      "videoProfile": "constrained baseline",
+      "hasVoiceActivity": false,
+      "Part": [
+        {
+          "id": 1000000,
+          "key": "/library/parts/1000000/1797180835/file.mkv",
+          "duration": 12023,
+          "size": 1872178,
+          "audioProfile": "lc",
+          "container": "mkv",
+          "videoProfile": "constrained baseline"
+        }
+      ]
+    }
+  ]
+}

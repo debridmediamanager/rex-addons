@@ -17,6 +17,7 @@ mod local_files_tests;
 mod net;
 #[cfg(test)]
 mod peertube_podcasts_tests;
+mod platforms;
 mod posters;
 mod probe;
 mod repos;
@@ -54,6 +55,7 @@ const USAGE: &str = "rex-addons --listen 127.0.0.1:32410 --rex http://127.0.0.1:
   --device-name   accepted and ignored: older hosts named this device by it for a sign-in kind 0.9 removed
 
   REX_ADDONS_TOKEN  when set, every /api/ request must carry Authorization: Bearer <it>
+  REX_PLATFORMS_SOCKET  optional path to rex-platforms worker.sock (requires REX_ADDONS_TOKEN)
   REX_POSTERS_TOKEN  optional rex owner token for /posters (also requires REX_ADDONS_TOKEN)
   REX_FEED_TOKEN    rex's own REX_FEED_TOKEN, where rex was started with one
 

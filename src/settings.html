@@ -64,6 +64,12 @@
     <div class="actions"><button class="primary" id="token-save">Use this token</button></div>
   </div>
   <div id="addons"></div>
+  <details class="card" id="platforms" hidden>
+    <summary>Platform plugins</summary>
+    <p class="help">Choose a configured installation to inspect its permissions and call an operation. Change installations and permissions in the worker configuration.</p>
+    <button id="platform-refresh" type="button">Refresh installations</button>
+    <div id="platform-list" role="status"></div>
+  </details>
   <details class="card" id="catalog" hidden>
     <summary>Install an addon</summary>
     <button class="actions" id="official">Add or refresh the official repository</button>
@@ -333,6 +339,67 @@ function available(repos) {
   catalog.hidden = false;
 }
 
+const platformPanel = document.getElementById("platforms");
+const platformList = document.getElementById("platform-list");
+const platformExamples = {
+  catalog: {type:"movie", id:"top", extra:{search:"His Girl Friday"}},
+  addon_catalog: {type:"all", id:"official"},
+  meta: {type:"movie", id:"tt0032599"},
+  stream: {type:"movie", id:"tt0032599"},
+  subtitles: {type:"movie", id:"tt0032599"},
+  "MetadataProvider.Search": {itemType:"ebook", query:"Pride and Prejudice"},
+};
+
+function platformCard(entry) {
+  const operation = $("select", {"aria-label":"Operation"}, (entry.allow || []).map(op => $("option", {value:op}, op)));
+  const input = $("textarea", {"aria-label":"Arguments as JSON", spellcheck:"false", rows:5});
+  const output = $("pre", {role:"status", style:"max-height:24rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere"});
+  const run = $("button", {type:"button", class:"primary", disabled:!operation.options.length}, "Run operation");
+  const clear = $("button", {type:"button"}, "Clear result");
+  clear.onclick = () => output.replaceChildren();
+  operation.onchange = () => {
+    input.value = JSON.stringify(platformExamples[operation.value] || {}, null, 2);
+    output.replaceChildren();
+  };
+  operation.onchange();
+  run.onclick = async () => {
+    const op = operation.value;
+    try {
+      const args = JSON.parse(input.value);
+      if (!op.startsWith("GET ") && !["events","manifest","catalog","addon_catalog","meta","subtitles"].includes(op)
+          && !confirm("Run " + op + " on " + entry.id + "? This can change upstream data or start transfers.")) return;
+      run.disabled = operation.disabled = true;
+      output.textContent = "Waiting for plugin…";
+      const result = await api("POST", "platforms/" + encodeURIComponent(entry.id), {op, args});
+      output.textContent = JSON.stringify(result, null, 2);
+    } catch (error) {
+      output.textContent = error.message;
+    } finally { run.disabled = operation.disabled = false; }
+  };
+  return $("section", {class:"card"},
+    $("div", {class:"row spread"}, $("strong", {}, entry.id), $("span",{class:"muted"},entry.kind)),
+    $("div",{class:"help"}, [entry.jobs + " jobs", entry.watch ? "Playback events on" : "Playback events off",
+      ...(entry.callbacks || [])].join(" · ")),
+    $("label",{class:"field"},"Operation",operation),
+    $("label",{class:"field"},"Arguments as JSON",input),
+    $("p",{class:"help"},"Results can include private links or credentials. Clear them before sharing your screen."),
+    $("div",{class:"row"},run,clear), output);
+}
+
+async function listPlatforms() {
+  platformList.textContent = "Loading…";
+  try {
+    const {installations} = await api("GET","platforms");
+    platformList.replaceChildren(...installations.map(platformCard));
+    if (!installations.length) platformList.textContent = "No installations configured.";
+  } catch (error) { platformList.textContent = error.message; }
+}
+platformPanel.ontoggle = () => {
+  if (platformPanel.open) listPlatforms();
+  else platformList.replaceChildren();
+};
+document.getElementById("platform-refresh").onclick = listPlatforms;
+
 let shown = "";
 async function load() {
   let status;
@@ -342,6 +409,7 @@ async function load() {
     document.getElementById("host").textContent = error.message;
     return false;
   }
+  document.getElementById("platforms").hidden = !status.platforms;
   document.getElementById("host").replaceChildren(
     `rex-addons ${status.version} · rex `,
     status.rex.reachable ? $("span", { class: "good" }, "reachable") : $("span", { class: "bad" }, `not reachable at ${status.rex.url}`),

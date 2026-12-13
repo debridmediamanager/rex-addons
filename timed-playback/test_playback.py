@@ -178,7 +178,30 @@ def exercise(root, codec):
         print(codec, "direct bytes, EDL, SRT, original video/audio and muted FLAC verified")
 
 
+def dense_sheet():
+    """Exercise all 2,048 edits with alternating muted and audible milliseconds."""
+    from clean import mute_filter
+
+    intervals = [(i * 2, i * 2 + 1, "mute") for i in range(2048)]
+    raw = ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.25:s=48000:d=4.096",
+        "-af",
+        mute_filter(intervals),
+        "-f",
+        "s16le",
+        "-",
+    )
+    assert len(raw) == 4096 * 96
+    for i in range(4096):
+        assert any(raw[i * 96 + 4 : (i + 1) * 96 - 4]) == bool(i % 2), i
+    print("dense sheet: all 2048 mute intervals and gaps verified")
+
+
 if __name__ == "__main__":
+    dense_sheet()
     with tempfile.TemporaryDirectory() as work:
         for codec in ("flac", "truehd", "dub"):
             root = Path(work) / codec

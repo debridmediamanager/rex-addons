@@ -23,6 +23,21 @@ def demuxer(source):
     raise ValueError("expected Matroska or MP4")
 
 
+def mute_filter(intervals):
+    """Balanced search through the sorted, disjoint intervals from plan()."""
+
+    def expression(lo, hi):
+        if lo == hi:
+            return "val(ch)"
+        mid = (lo + hi) // 2
+        a, b, _ = intervals[mid]
+        left = expression(lo, mid)
+        right = expression(mid + 1, hi)
+        return f"if(lt(t,{a / 1000:.3f}),{left},if(lt(t,{b / 1000:.3f}),0,{right}))"
+
+    return f"aeval='{expression(0, len(intervals))}':c=same"
+
+
 def render(base, token, sheet, rules, destination):
     target = "/".join(sheet[k] for k in ("ratingKey", "partId", "audioStreamId"))
     live = fetch(base, target, token)
@@ -89,13 +104,9 @@ def render(base, token, sheet, rules, destination):
         ):
             raise ValueError("unsupported format, timing or audio layout")
         # Sample-time evaluation avoids rounding a word to a compressed audio packet.
-        # Group expressions to keep FFmpeg's parser depth bounded for long lists.
-        filters = []
-        for i in range(0, len(intervals), 32):
-            union = "+".join(
-                f"gte(t,{a / 1000:.3f})*lt(t,{b / 1000:.3f})" for a, b, _ in intervals[i : i + 32]
-            )
-            filters.append(f"aeval='if({union},0,val(ch))':c=same")
+        # Branch lazily by the nearest boundary instead of testing every
+        # interval for every sample of every channel.
+        filters = mute_filter(intervals)
         extra = f"a:{len(tracks)}"
         subprocess.run(
             [
@@ -116,7 +127,7 @@ def render(base, token, sheet, rules, destination):
                 "-c",
                 "copy",
                 "-filter:" + extra,
-                ",".join(filters),
+                filters,
                 "-c:" + extra,
                 "flac",
                 "-metadata:s:" + extra,

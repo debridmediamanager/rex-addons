@@ -3684,8 +3684,15 @@ mod sync_tests {
         eprintln!("{status} {repo}");
         assert_eq!(status, 201);
         let ids: Vec<&str> = repo["addons"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
-        assert!(ids.contains(&"internet-archive") && ids.contains(&"stremio"), "{ids:?}");
+        assert!(ids.contains(&"internet-archive"), "{ids:?}");
         assert_eq!(app.add_repo(&url).unwrap().0, 200);
+        // The three bridges exercised in tests/platforms ship in the community catalog.
+        let (status, community) = app.add_repo("https://github.com/debridmediamanager/rex-community-addons").unwrap();
+        assert_eq!(status, 201);
+        let ids: Vec<&str> = community["addons"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+        for bridge in ["jellyfin", "stremio", "iptv"] {
+            assert!(ids.contains(&bridge), "missing {bridge} in {ids:?}");
+        }
         let (status, error) = app.add_repo("https://codeberg.org/Codeberg/Community").unwrap_err();
         eprintln!("{status} {error}");
         assert_eq!(status, 400);

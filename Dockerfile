@@ -10,6 +10,9 @@ COPY platforms/go.mod platforms/go.sum ./
 RUN go mod download
 COPY platforms/ ./
 RUN go test -mod=readonly ./... && CGO_ENABLED=0 go build -mod=readonly -trimpath -o /rex-platforms .
+RUN mkdir /licenses && cp "$(go env GOROOT)/LICENSE" /licenses/Go-LICENSE \
+ && cd "$(go env GOMODCACHE)" \
+ && find . -type f \( -iname 'license*' -o -iname 'notice*' \) -exec cp --parents -t /licenses {} +
 
 FROM ${BUILDER} AS build
 WORKDIR /src
@@ -27,6 +30,7 @@ RUN apt-get update \
  && mkdir -p /data && chown rex-addons:rex-addons /data
 
 COPY --from=platforms /rex-platforms /usr/local/bin/rex-platforms
+COPY --from=platforms /licenses /usr/share/doc/rex-platforms/licenses
 COPY --from=build /src/target/release/rex-addons /usr/local/bin/rex-addons
 # Only auto-install the addon that works without configuration. Local Files
 # is installed from the official repository when the user has a server.

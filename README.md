@@ -195,3 +195,7 @@ and identify which checks run through rex.
 ## License
 
 MIT
+
+## Timed playback
+
+The [experimental companion](timed-playback/) can prepare per-track observations, export warning subtitles and Kodi edits, or make a local copy with an extra muted track. It requires a matching rex build.

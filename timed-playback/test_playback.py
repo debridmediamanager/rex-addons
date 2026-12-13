@@ -1,0 +1,191 @@
+"""Run with REX_CHECKOUT and REX_SERVER pointing at a matching rex build."""
+
+import contextlib
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.request
+import zipfile
+from pathlib import Path
+
+import rex_edits
+
+sys.path.insert(0, str(Path(os.environ["REX_CHECKOUT"]) / "tests"))
+import test_native_transcode as t
+from timing import fetch
+
+
+def run(*args):
+    return subprocess.check_output([sys.executable, str(rex_edits.HERE / "rex_edits.py"), *args])
+
+
+def ffmpeg(*args):
+    return subprocess.check_output(["ffmpeg", "-v", "error", "-nostdin", *args])
+
+
+def payload(path, stream):
+    hashes = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            stream[2:],
+            "-show_packets",
+            "-show_data_hash",
+            "sha256",
+            "-show_entries",
+            "packet=data_hash",
+            "-of",
+            "csv",
+            path,
+        ]
+    )
+    assert b"SHA256:" in hashes
+    return hashes
+
+
+def samples(path, ordinal):
+    return ffmpeg(
+        "-i", path, "-map", f"0:a:{ordinal}", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"
+    )
+
+
+def exercise(root, codec):
+    file = root / (codec + ".mkv")
+    dub = codec == "dub"
+    extra = (
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=48000:duration=4",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+        ]
+        if dub
+        else []
+    )
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=160x90:r=24:d=4",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=4",
+        *extra,
+        "-ac",
+        "2",
+        "-threads",
+        "1",
+        "-c:v",
+        "libx264",
+        "-c:a",
+        "flac" if dub else codec,
+        "-strict",
+        "-2",
+        file,
+    )
+    t.MEDIA[file.name] = str(file)
+    row = t.row(
+        "1", "Timed playback", file.name, t.probe(str(file))["streams"], file.stat().st_size, 4
+    )
+    if dub:
+        streams = row["Media"][0]["Part"][0]["Stream"]
+        streams.append(dict(streams[1], index=2, id=1003, selected=False))
+    catalog = root / "catalog.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "machineIdentifier": "0" * 39 + "7",
+                "sections": [{"key": "1", "title": "Clips", "type": "movie"}],
+                "items": [row],
+            }
+        )
+    )
+    with contextlib.ExitStack() as stack:
+        source = stack.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1", 0), t.Zurg))
+        threading.Thread(target=source.serve_forever, daemon=True).start()
+        stack.callback(source.shutdown)
+        port, process, _ = t.start_server(str(catalog), source.server_port, False, str(root))
+        stack.callback(process.wait, timeout=15)
+        stack.callback(process.terminate)
+        base = os.environ["REX_URL"] = f"http://127.0.0.1:{port}"
+        os.environ.pop("REX_TOKEN", None)
+        target = run("tracks", "1").decode().splitlines()[-1].split()[0]
+        assert target == ("1/10/1003" if dub else "1/10/1002"), target
+        sheet = root / "sheet.json"
+        sheet.write_bytes(run("get", target))
+        sheet.write_bytes(run("add", sheet, "language", "0.850", "1.350"))
+        sheet.write_bytes(run("add", sheet, "scare", "3.500", "3.800"))
+        sheet.write_bytes(run("publish", sheet))
+        assert json.loads(sheet.read_bytes()) == fetch(base, target)
+        policy = root / "viewer.json"
+        policy.write_text('{"language":"mute","scare":"warn"}')
+        prefix = root / "review"
+        run("export", sheet, policy, prefix)
+        assert prefix.with_suffix(".edl").read_text() == "0.850 1.350 1\n"
+        assert "00:00:03,800" in prefix.with_suffix(".srt").read_text()
+        uri = base + row["Media"][0]["Part"][0]["key"]
+        with urllib.request.urlopen(uri) as response:
+            assert response.read() == file.read_bytes()
+        policy.write_text('{"language":"mute"}')
+        output = root / "clean.mkv"
+        run("clean", sheet, policy, output)
+        for stream in ("0:v:0", "0:a:0"):
+            assert payload(file, stream) == payload(output, stream)
+        if dub:
+            assert fetch(base, "1/10/1002")["ranges"] == []
+            assert payload(file, "0:a:1") == payload(output, "0:a:1")
+        pcm, muted = samples(file, int(dub)), samples(output, 1 + int(dub))
+        assert len(pcm) == len(muted) and len(pcm) >= 380000
+        # Container timestamps can round to milliseconds. Measure both edges.
+        start, end = 850 * 96, 1350 * 96
+        assert not any(muted[start + 192 : end - 192]) and any(pcm[start:end])
+        assert any(muted[start - 960 : start - 192]) and any(muted[end + 192 : end + 960])
+        assert all(
+            abs(a - b) <= 2
+            for a, b in zip(
+                memoryview(pcm[: start - 192]).cast("h"), memoryview(muted[: start - 192]).cast("h")
+            )
+        )
+        assert all(
+            abs(a - b) <= 2
+            for a, b in zip(
+                memoryview(pcm[end + 192 :]).cast("h"), memoryview(muted[end + 192 :]).cast("h")
+            )
+        )
+        # Clearing the server sheet leaves an old draft unable to render or republish.
+        old = json.loads(sheet.read_bytes())
+        fetch(base, target, update={"ranges": [], "revision": old["revision"]})
+        stale = root / "stale.mkv"
+        try:
+            run("clean", sheet, policy, stale)
+        except subprocess.CalledProcessError:
+            assert not stale.exists()
+        else:
+            raise AssertionError("rendered obsolete edits")
+        print(codec, "direct bytes, EDL, SRT, original video/audio and muted FLAC verified")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as work:
+        for codec in ("flac", "truehd", "dub"):
+            root = Path(work) / codec
+            root.mkdir()
+            exercise(root, codec)
+        subprocess.check_call(
+            [sys.executable, str(rex_edits.HERE / "rex_edits.py"), "package"], cwd=work
+        )
+        with zipfile.ZipFile(Path(work) / "plugin.video.rextimed.zip") as z:
+            assert z.testzip() is None and len(z.namelist()) == 3

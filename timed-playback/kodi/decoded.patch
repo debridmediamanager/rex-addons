@@ -1,0 +1,117 @@
+diff --git a/xbmc/cores/VideoPlayer/Interface/DemuxPacket.h b/xbmc/cores/VideoPlayer/Interface/DemuxPacket.h
+--- a/xbmc/cores/VideoPlayer/Interface/DemuxPacket.h
++++ b/xbmc/cores/VideoPlayer/Interface/DemuxPacket.h
+@@ -50,6 +50,9 @@
+     //! @brief Packet is a keyframe, only set by demuxers that know it.
+     bool m_keyFrame{false};
+
++    //! @brief TrueHD mute, distinct from preroll and hard cuts.
++    bool m_edlMute{false};
++
+     //! @brief Empty packet replacing input the demuxer read and dropped.
+     bool m_inputDropped{false};
+   };
+diff --git a/xbmc/cores/VideoPlayer/VideoPlayer.cpp b/xbmc/cores/VideoPlayer/VideoPlayer.cpp
+--- a/xbmc/cores/VideoPlayer/VideoPlayer.cpp
++++ b/xbmc/cores/VideoPlayer/VideoPlayer.cpp
+@@ -2089,10 +2089,13 @@
+   else
+   {
+     const auto hasEdit = m_Edl.InEdit(GetEdlTime(m_CurrentAudio));
+-    if (hasEdit && hasEdit.value()->action == EDL::Action::MUTE &&
+-        !(m_CurrentAudio.hint.codec == AV_CODEC_ID_TRUEHD && m_VideoPlayerAudio->IsPassthrough() &&
+-          m_VideoPlayerAudio->SupportsPassthroughSilence()))
+-      drop = true;
++    if (hasEdit && hasEdit.value()->action == EDL::Action::MUTE)
++    {
++      if (m_CurrentAudio.hint.codec == AV_CODEC_ID_TRUEHD)
++        pPacket->m_edlMute = true;
++      else
++        drop = true;
++    }
+   }
+
+   m_VideoPlayerAudio->SendMessage(std::make_shared<CDVDMsgDemuxerPacket>(pPacket, drop));
+diff --git a/xbmc/cores/VideoPlayer/VideoPlayerAudio.cpp b/xbmc/cores/VideoPlayer/VideoPlayerAudio.cpp
+--- a/xbmc/cores/VideoPlayer/VideoPlayerAudio.cpp
++++ b/xbmc/cores/VideoPlayer/VideoPlayerAudio.cpp
+@@ -440,7 +440,11 @@
+       DemuxPacket* pPacket = std::static_pointer_cast<CDVDMsgDemuxerPacket>(pMsg)->GetPacket();
+       bool bPacketDrop = std::static_pointer_cast<CDVDMsgDemuxerPacket>(pMsg)->GetPacketDrop();
+
+-      if (bPacketDrop)
++      // Decide with the codec that consumes this packet, after queued stream changes.
++      const bool unsupportedMute =
++          pPacket->m_edlMute && !m_pAudioCodec->SupportsDecodedMute() &&
++          !(m_pAudioCodec->NeedPassthrough() && SupportsPassthroughSilence());
++      if (bPacketDrop || unsupportedMute)
+       {
+         if (m_syncState != IDVDStreamPlayer::SYNC_STARTING)
+         {
+diff --git a/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodec.h b/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodec.h
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodec.h
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodec.h
+@@ -94,6 +94,8 @@
+    */
+   virtual bool NeedPassthrough() { return false; }
+
++  virtual bool SupportsDecodedMute() const { return false; }
++
+   /*
+    * should return codecs name
+    */
+diff --git a/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.h b/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.h
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.h
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.h
+@@ -32,6 +32,10 @@
+   bool AddData(const DemuxPacket &packet) override;
+   void GetData(DVDAudioFrame &frame) override;
+   void Reset() override;
++  bool SupportsDecodedMute() const override
++  {
++    return m_pCodecContext && m_pCodecContext->codec_id == AV_CODEC_ID_TRUEHD;
++  }
+   AEAudioFormat GetFormat() override { return m_format; }
+   std::string GetName() override { return m_codecName; }
+   enum AVMatrixEncoding GetMatrixEncoding() override;
+diff --git a/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.cpp b/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.cpp
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Audio/DVDAudioCodecFFmpeg.cpp
+@@ -72,6 +72,8 @@
+
+   m_pCodecContext->debug = 0;
+   m_pCodecContext->workaround_bugs = 1;
++  if (hints.codec == AV_CODEC_ID_TRUEHD)
++    m_pCodecContext->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+
+ #if LIBAVCODEC_VERSION_MAJOR < 60
+   if (pCodec->capabilities & AV_CODEC_CAP_TRUNCATED)
+@@ -179,6 +181,9 @@
+                    : static_cast<int64_t>(packet.pts / DVD_TIME_BASE * AV_TIME_BASE);
+   avpkt->side_data = static_cast<AVPacketSideData*>(packet.pSideData);
+   avpkt->side_data_elems = packet.iSideDataElems;
++  // Carry the mute through decoder buffering without retaining the demux packet.
++  if (packet.m_edlMute)
++    avpkt->opaque = this;
+
+   int ret = avcodec_send_packet(m_pCodecContext, avpkt);
+
+@@ -251,6 +256,18 @@
+   int ret = avcodec_receive_frame(m_pCodecContext, m_pFrame);
+   if (!ret)
+   {
++    if (m_pFrame->opaque == this)
++    {
++      if (av_frame_make_writable(m_pFrame) < 0 ||
++          av_samples_set_silence(m_pFrame->extended_data, 0, m_pFrame->nb_samples,
++                                 m_pFrame->ch_layout.nb_channels,
++                                 static_cast<AVSampleFormat>(m_pFrame->format)) < 0)
++      {
++        CLog::Log(LOGERROR, "Unable to silence decoded TrueHD frame");
++        return 0;
++      }
++    }
++
+     if (m_pFrame->nb_side_data)
+     {
+       for (int i = 0; i < m_pFrame->nb_side_data; i++)

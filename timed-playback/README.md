@@ -70,7 +70,7 @@ Install `plugin.video.rextimed.zip` from ZIP on a Kodi 23 build with [EDLPath](h
 
 This first resolver requires an isolated, trusted server that already permits local token-free playback. Keep authentication enabled on your normal server. The plugin takes no token and rejects multi-audio Parts because a later track switch could reuse the wrong EDL. It cannot verify the output device, synchronize Plex watch state or guarantee that a Kodi build honors the file.
 
-**TrueHD warning.** Kodi 23 alpha d1c9a259 on Android TV loaded both mutes and performed the skip in a 5.1 test. Its software decoder logged lossless check failures during edited playback. Playing the same file with the same rewind and no edits produced none. [Kodi drops audio packets during a mute](https://github.com/xbmc/xbmc/blob/d1c9a25982/xbmc/cores/VideoPlayer/VideoPlayer.cpp#L1928-L1933). Replaying those packet gaps in FFmpeg produced missing or changed samples immediately after a mute. Use the filtered FLAC track if clean resumption matters. [TrueHD passthrough](https://github.com/xbmc/xbmc/issues/27405) and receiver lock still need a hardware test.
+**TrueHD playback.** The [Kodi source patch and regression test](kodi/README.md) fix missing and changed samples after a mute in the software decoder. The plugin alone cannot apply the patch. On an unmodified player, select the filtered FLAC track for reliable resumption. The experimental IEC passthrough path still needs a receiver test. RAW passthrough can still drop packets.
 
 ## Verification
 

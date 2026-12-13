@@ -22,12 +22,7 @@ They can run on the same machine.
 5. Open **Local Movies** or **Local TV Shows** in Plex. The first sync checks each video.
    After adding files, select **Sync now** or wait five minutes.
 
-<details>
-<summary>Show Local Files settings on a computer (example address)</summary>
-
-![Local Files server address and access token fields](../../docs/images/local-files.png)
-
-</details>
+<img src="../../docs/images/local-files.png" width="640" alt="Local Files settings with a helper at http://192.168.1.20:32411 and the access token field left blank">
 
 ## Install from a terminal
 

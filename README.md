@@ -10,16 +10,25 @@ or [zurg+rex](https://notes.debridmediamanager.com/zurg/guides/android/). You ca
 
 [Addons](#addons-in-this-repository) · [Installation](#add-a-repository-install-an-addon) · [Docker](#in-docker-on-linux) · [Writing addons](#writing-addons)
 
+<p align="center">
+  <a href="docs/images/internet-archive-plex.webp"><img src="docs/images/internet-archive-plex.webp" width="49%" alt="His Girl Friday on its Plex Web movie page"></a>
+  <a href="docs/images/posters/paper-theatre.webp"><img src="docs/images/posters/paper-theatre.webp" width="49%" alt="Sintel with a moonlit paper theatre poster in Plex Web"></a>
+  <br>
+  <a href="addons/internet-archive/README.md">Internet Archive in Plex</a> · <a href="addons/posters/README.md#poster-styles-in-plex">Custom posters</a>
+</p>
+
+<sub>The AI restyle uses the original <em>Sintel</em> poster © <a href="https://durian.blender.org/">Blender Foundation</a> (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>). <a href="addons/posters/README.md#poster-styles-in-plex">Compare all four posters and try the prompt</a>.</sub>
+
 ## Addons in this repository
 
-Select an addon name to browse its files or **Setup** to read its guide.
+Select an addon name to browse its files, **Setup** for instructions or **Preview** for a screenshot.
 
 | Addon | What appears in Plex | Guide |
 | --- | --- | --- |
-| <a name="internet-archives-settings"></a><a name="shows"></a>[Internet Archive](addons/internet-archive/) | Public domain films, plus movies and shows you pick on archive.org | [Setup](addons/internet-archive/README.md) |
-| [Local Files](addons/local-files/) | Movies and TV episodes from folders on your computer or NAS | [Setup](addons/local-files/README.md) |
-| [Posters](addons/posters/) | Custom artwork, AI restyles and badges for existing movies, shows and seasons | [Setup](addons/posters/README.md) |
-| [zurg 1.x](addons/zurg/) | Real-Debrid movies and TV episodes from a zurg 1.x server | [Setup](addons/zurg/README.md) |
+| <a name="internet-archives-settings"></a><a name="shows"></a>[Internet Archive](addons/internet-archive/) | Public domain films, plus movies and shows you pick on archive.org | [Setup](addons/internet-archive/README.md) · [Preview](docs/images/internet-archive.png) |
+| [Local Files](addons/local-files/) | Movies and TV episodes from folders on your computer or NAS | [Setup](addons/local-files/README.md) · [Preview](docs/images/local-files.png) |
+| [Posters](addons/posters/) | Custom artwork, AI restyles and badges for existing movies, shows and seasons | [Setup](addons/posters/README.md) · [Preview](docs/images/posters/editor.webp) |
+| [zurg 1.x](addons/zurg/) | Real-Debrid movies and TV episodes from a zurg 1.x server | [Setup](addons/zurg/README.md) · [Preview](docs/images/zurg.png) |
 
 **Internet Archive** comes with the Android apps and Docker image. **Local Files** needs a
 read-only helper on the computer with your videos.
@@ -27,16 +36,6 @@ read-only helper on the computer with your videos.
 For Plex collections, music, live TV, subtitles and more, browse
 [rex-community-addons](https://github.com/debridmediamanager/rex-community-addons#addons-in-this-repository).
 Add that repository separately to install its addons.
-
-<details>
-<summary>Preview the Posters addon in Plex Web</summary>
-
-![Sintel with a moonlit paper theatre poster in Plex Web](docs/images/posters/paper-theatre.webp)
-
-[Compare all four posters and try the custom prompt](addons/posters/README.md#poster-styles-in-plex).
-AI adaptation of the *Sintel* poster. © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
-
-</details>
 
 ## Add a repository, install an addon
 

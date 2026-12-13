@@ -20,12 +20,7 @@ The Android apps and Docker image include this addon. The first sync can take ab
 
 4. Choose **Save** to start a sync. Open your movie or TV library in Plex when it finishes.
 
-<details>
-<summary>Show Internet Archive settings on a computer with one film selected</summary>
-
-![Internet Archive settings with the default list turned off and Night of the Living Dead added](../../docs/images/internet-archive.png)
-
-</details>
+<img src="../../docs/images/internet-archive.png" width="640" alt="Internet Archive settings with the automatic list set to zero and Night of the Living Dead added by link">
 
 You can also separate entries with commas, use just the identifier (`Night.Of.The.Living.Dead_1080p`)
 or link directly to a video (`https://archive.org/download/<item>/<file>.mp4`).
@@ -39,6 +34,8 @@ marked public domain and dated 1890–1977. It excludes sexual content and explo
 Your own picks can be from any year or collection. They need a playable video in an
 archive.org item of type `movies`. The addon picks the best video for a film with
 several files. For items with episodes, see [Shows](#shows).
+
+![His Girl Friday from the Internet Archive in Plex Web, with the Play button and video details](../../docs/images/internet-archive-plex.webp)
 
 ## Shows
 

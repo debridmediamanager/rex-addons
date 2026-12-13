@@ -28,6 +28,8 @@ layouts and cached artwork. The editor still opens at `/posters`.
    or media badges and set a batch limit. **Save**, then **Open editor**.
    Reopen the editor after changing these defaults.
 
+![The Posters editor showing a 480p badge on His Girl Friday before applying it](../../docs/images/posters/editor.webp)
+
 **Disable** blocks new requests. **Remove** deletes the addon and its settings.
 Both leave the artwork in Plex and the backups on disk. Reinstall Posters to
 restore an original. An update keeps the addon settings.

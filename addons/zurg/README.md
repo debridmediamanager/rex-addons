@@ -17,6 +17,8 @@ folder per line, for example `movies` and `shows`. The default `__all__`
 covers all torrents. Choose one set of folders so your visibility filters
 apply. Save to sync. The addon checks again every ten minutes.
 
+<img src="../../docs/images/zurg.png" width="640" alt="zurg 1.x settings with the movies and shows folders selected on http://192.168.1.20:9999">
+
 The addon reads the zurg 1.x HTTP index and streams selected video files
 through rex-addons. No filesystem mount is required. The initial sync may
 take time because ffprobe opens new videos. A failed listing stops the sync.

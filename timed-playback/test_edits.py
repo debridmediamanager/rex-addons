@@ -6,6 +6,7 @@ import random
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -135,6 +136,24 @@ class Edits(unittest.TestCase):
                     actual[i],
                     "skip" if "scare" in active else "mute" if "language" in active else None,
                 )
+
+    def test_kodi_edl_dependency(self):
+        # Captured version.txt and addons/xbmc.python/addon.xml fields from xbmc/xbmc.
+        # EdlParserFactory.cpp first checks the edlpath property at PR 29550.
+        def version(value):
+            return tuple(map(int, value.split(".")))
+
+        addon = ET.parse(rex_edits.PLUGIN / "addon.xml")
+        dependency = addon.find("./requires/import[@addon='xbmc.python']")
+        required = version(dependency.attrib["version"])
+        fixture = rex_edits.HERE / "fixtures" / "kodi-edlpath.json"
+        for build in json.loads(fixture.read_text()):
+            with self.subTest(revision=build["revision"]):
+                self.assertEqual(build["version"], "VERSION_MAJOR 23")
+                api = ET.fromstring("".join(build["manifest"]) + "</addon>")
+                abi = api.find("backwards-compatibility").attrib["abi"]
+                compatible = version(abi) <= required <= version(api.attrib["version"])
+                self.assertEqual(compatible, build["edlPath"])
 
     def test_kodi_contract(self):
         modules = {name: MagicMock() for name in ("xbmc", "xbmcgui", "xbmcplugin", "xbmcvfs")}

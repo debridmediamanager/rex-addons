@@ -66,7 +66,7 @@ The copy retains the original streams. **Select Filtered (FLAC)** to hear the ed
 python3 rex_edits.py package
 ```
 
-Install `plugin.video.rextimed.zip` from ZIP on a Kodi 23 build with [EDLPath](https://github.com/xbmc/xbmc/pull/29550). Open **Video add-ons → rex timed playback → Play a rex Part with edits**. Enter the server origin, then the three IDs separated by slashes. Choose Leave unchanged, Mute all sound or Skip once for each category. At least one action must match. The plugin checks the revision again and passes a temporary EDL alongside the original HTTP stream. It clears older plugin EDLs on the next launch.
+Install `plugin.video.rextimed.zip` from ZIP on a Kodi 23 build with [EDLPath](https://github.com/xbmc/xbmc/pull/29550). The plugin requires `xbmc.python` 3.1.2 or newer. Earlier Kodi 23 nightlies can ignore the edit list. Open **Video add-ons → rex timed playback → Play a rex Part with edits**. Enter the server origin, then the three IDs separated by slashes. Choose Leave unchanged, Mute all sound or Skip once for each category. At least one action must match. The plugin checks the revision again and passes a temporary EDL alongside the original HTTP stream. It clears older plugin EDLs on the next launch.
 
 This first resolver requires an isolated, trusted server that already permits local token-free playback. Keep authentication enabled on your normal server. The plugin takes no token and rejects multi-audio Parts because a later track switch could reuse the wrong EDL. It cannot verify the output device, synchronize Plex watch state or guarantee that a Kodi build honors the file. [TrueHD mute behavior](https://github.com/xbmc/xbmc/issues/27405) needs a separate receiver test.
 

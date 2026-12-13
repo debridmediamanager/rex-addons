@@ -234,6 +234,7 @@ pub fn request_until(
     let mut url = url::Url::parse(url).map_err(|e| format!("not a link: {e}"))?;
     let mut method = method.to_string();
     let mut body = body;
+    let mut credentials = true;
     for _ in 0..10 {
         if !matches!(url.scheme(), "http" | "https") {
             return Err(format!("{}: only http and https", url.scheme()));
@@ -249,6 +250,10 @@ pub fn request_until(
             req = req.timeout(left);
         }
         for (name, value) in headers {
+            if !credentials && matches!(name.to_ascii_lowercase().as_str(),
+                "authorization" | "proxy-authorization" | "cookie" | "x-emby-token" | "x-emby-authorization" | "x-mediabrowser-token" | "x-plex-token" | "x-api-key") {
+                continue;
+            }
             req = req.set(name, value);
         }
         let sent = match body {
@@ -267,7 +272,9 @@ pub fn request_until(
         let location = response.header("location").map(str::to_string);
         match (status, location) {
             (301 | 302 | 303 | 307 | 308, Some(location)) => {
-                url = url.join(&location).map_err(|e| format!("{}: a redirect that is no link: {e}", url.host_str().unwrap_or("")))?;
+                let next = url.join(&location).map_err(|e| format!("{}: a redirect that is no link: {e}", url.host_str().unwrap_or("")))?;
+                credentials &= url.origin() == next.origin();
+                url = next;
                 if status == 303 || (matches!(status, 301 | 302) && method == "POST") {
                     method = "GET".into();
                     body = None;
@@ -382,6 +389,33 @@ mod tests {
 #[cfg(test)]
 mod redirect_tests {
     use super::*;
+
+    #[test]
+    fn emby_token_stays_on_its_origin() {
+        let origin = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let other = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let start = format!("http://{}/Items", origin.server_addr());
+        let location = format!("http://{}/file", other.server_addr());
+        let seen = std::thread::spawn(move || {
+            let mut observed = vec![];
+            for (server, target) in [(&origin, "/Videos/1/stream"), (&origin, location.as_str()), (&other, "")] {
+                let r = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+                observed.push(r.headers().iter().any(|h| h.field.equiv("X-Emby-Token")));
+                assert!(r.headers().iter().any(|h| h.field.equiv("Range")));
+                if target.is_empty() {
+                    r.respond(tiny_http::Response::empty(200)).unwrap();
+                } else {
+                    let to = tiny_http::Header::from_bytes("Location", target).unwrap();
+                    r.respond(tiny_http::Response::empty(302).with_header(to)).unwrap();
+                }
+            }
+            observed
+        });
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let headers = [("x-emby-token".into(), "fixture".into()), ("Range".into(), "bytes=0-9".into())];
+        request(&agent, &Hosts::from(vec!["127.0.0.1".into()]), "GET", &start, &headers, None).unwrap();
+        assert_eq!(seen.join().unwrap(), [true, true, false]);
+    }
 
     #[test]
     fn each_redirect_hop_is_checked() {

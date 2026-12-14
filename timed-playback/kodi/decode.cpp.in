@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "cores/VideoPlayer/Interface/DemuxPacket.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <optional>
+#include <vector>
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+}
+
+#include "cores/EdlEdit.h"
+using namespace std::chrono_literals;
+
+bool IecSilence(double pts, double original, double duration)
+{
+  struct { AVCodecID codec; } m_streaminfo{AV_CODEC_ID_TRUEHD};
+  struct { bool passthrough; double pts, originalPts, duration; } audioframe{
+      true, pts, original, duration};
+  struct
+  {
+    std::vector<EDL::Edit> edits{@WINDOW_EDITS@};
+    auto GetRawEditListSnapshot() const { return &edits; }
+  } m_edl;
+  bool silence = false;
+  @IEC@
+  return silence;
+}
+
+struct Decoder
+{
+  AVCodecContext* m_pCodecContext;
+  AVFrame* m_pFrame = av_frame_alloc();
+  bool passthrough = false, iec = false;
+  struct CLog { static void Log(int, const char*) { assert(false); } };
+  static constexpr int LOGERROR = 1;
+  bool IsPassthrough() const { return passthrough; }
+  bool SupportsPassthroughSilence() const { return iec; }
+  bool NeedPassthrough() const { return passthrough; }
+  bool SupportsDecodedMute() const { return !passthrough && CanDecodeMute(); }
+  bool CanDecodeMute() const @CAPABILITY@
+
+  Decoder(const AVCodecParameters* params)
+  {
+    auto* c = avcodec_find_decoder(params->codec_id);
+    m_pCodecContext = avcodec_alloc_context3(c);
+    assert(avcodec_parameters_to_context(m_pCodecContext, params) >= 0);
+    struct { AVCodecID codec; } hints{params->codec_id};
+    @SETUP@
+    assert(avcodec_open2(m_pCodecContext, c, nullptr) == 0);
+  }
+
+  ~Decoder()
+  {
+    av_frame_free(&m_pFrame);
+    avcodec_free_context(&m_pCodecContext);
+  }
+
+  bool Drop(DemuxPacket* pPacket, bool mute, bool drop, AVCodecID id = AV_CODEC_ID_TRUEHD)
+  {
+    struct { struct { AVCodecID codec; } hint; } m_CurrentAudio{{id}};
+    auto* m_VideoPlayerAudio = this;
+    auto* m_pAudioCodec = this;
+    EDL::Edit edit{0ms, 1ms, EDL::Action::MUTE};
+    std::optional<EDL::Edit*> hasEdit;
+    if (mute) hasEdit = &edit;
+    @DECIDE@
+    bool bPacketDrop = drop;
+    @DROP@
+      return true;
+    return false;
+  }
+
+  bool Send(AVPacket* avpkt, const DemuxPacket& packet)
+  {
+    @SEND@
+    int result = avcodec_send_packet(m_pCodecContext, avpkt);
+    if (result == AVERROR_INVALIDDATA) return false;
+    assert(result == 0);
+    return true;
+  }
+
+  int Receive()
+  {
+    int ret = avcodec_receive_frame(m_pCodecContext, m_pFrame);
+    if (ret == AVERROR(EAGAIN)) return 0;
+    assert(ret == 0);
+    @RECEIVE@
+    return m_pFrame->nb_samples;
+  }
+};
+
+int main(int argc, char** argv)
+{
+  AVFormatContext* input = nullptr;
+  assert(avformat_open_input(&input, argv[1], nullptr, nullptr) == 0);
+  assert(avformat_find_stream_info(input, nullptr) >= 0);
+  int index = av_find_best_stream(input, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+  assert(index >= 0);
+  auto* stream = input->streams[index];
+  assert(stream->codecpar->codec_id == AV_CODEC_ID_TRUEHD);
+  Decoder reference(stream->codecpar), edited(stream->codecpar);
+  AVPacket* pkt = av_packet_alloc();
+  int missing = 0, missingMuted = 0, changed = 0, leaks = 0, muted = 0, kept = 0;
+  int passes = 0;
+  bool waiting = false;
+  while (av_read_frame(input, pkt) >= 0)
+  {
+    if (pkt->stream_index == index)
+    {
+      assert(pkt->pts != AV_NOPTS_VALUE);
+      auto ms = av_rescale_q(pkt->pts, stream->time_base, AVRational{1,1000});
+      // Rewind once before the first mute and once into it. Restart from
+      // the first complete TrueHD sync unit available at the target.
+      if (ms >= 4000 && passes < 2)
+      {
+        auto target = av_rescale_q(passes++ ? 2500 : @SEEK@, AVRational{1,1000}, stream->time_base);
+        av_packet_unref(pkt);
+        assert(av_seek_frame(input, index, target, AVSEEK_FLAG_BACKWARD) >= 0);
+        avcodec_flush_buffers(reference.m_pCodecContext);
+        avcodec_flush_buffers(edited.m_pCodecContext);
+        waiting = true;
+        continue;
+      }
+      if (waiting && (ms < (passes == 1 ? @SEEK@ : 2500) || !(pkt->flags & AV_PKT_FLAG_KEY)))
+      {
+        av_packet_unref(pkt);
+        continue;
+      }
+      if (waiting) assert(ms < (passes == 1 ? 2115 : 3283));
+      waiting = false;
+      bool mute = @WINDOWS@;
+      DemuxPacket in;
+      assert(reference.Send(pkt, in));
+      int n = reference.Receive();
+      assert(n > 0);
+      bool dropped = edited.Drop(&in, mute, false);
+      if (!dropped) dropped = !edited.Send(pkt, in);
+      int actual = dropped ? 0 : edited.Receive();
+      if (mute) muted += n;
+      else kept += n;
+      if (actual != n)
+        (mute ? missingMuted : missing) += n;
+      else
+      {
+        const auto* a = reference.m_pFrame;
+        const auto* b = edited.m_pFrame;
+        assert(a->format == b->format && a->ch_layout.nb_channels == b->ch_layout.nb_channels);
+        assert(a->pts == b->pts);
+        int channels = a->ch_layout.nb_channels;
+        auto fmt = static_cast<AVSampleFormat>(a->format);
+        int planes = av_sample_fmt_is_planar(fmt) ? channels : 1;
+        int stride = av_get_bytes_per_sample(fmt) * channels / planes;
+        for (int i = 0; i < n; ++i)
+        {
+          bool bad = false;
+          for (int p = 0; p < planes; ++p)
+            for (int j = i * stride; j < (i+1) * stride; ++j)
+              bad |= b->extended_data[p][j] != (mute ? 0 : a->extended_data[p][j]);
+          if (mute) leaks += bad;
+          else changed += bad;
+        }
+      }
+    }
+    av_packet_unref(pkt);
+  }
+  std::printf("FFmpeg %s %s muted=%d kept=%d missingMuted=%d missingKept=%d changed=%d leaks=%d\n",
+              av_version_info(), argv[1], muted, kept, missingMuted, missing, changed, leaks);
+  assert(muted > 0 && kept > 0 && passes == 2 && !waiting);
+  DemuxPacket d;
+  assert(edited.Drop(&d, true, true));
+  DemuxPacket aac;
+  assert(edited.Drop(&aac, true, false, AV_CODEC_ID_AAC));
+  DemuxPacket raw;
+  DemuxPacket iec;
+  edited.passthrough = true;
+  assert(edited.Drop(&raw, true, false));
+  edited.iec = true;
+  assert(!edited.Drop(&iec, true, false));
+  assert(IecSilence(0, 2114000, 20000));
+  assert(IecSilence(2200000, DVD_NOPTS_VALUE, 20000));
+  assert(!IecSilence(2200000, 3283000, 20000));
+  assert(!IecSilence(0, 5080000, 20000));
+  assert(IecSilence(0, 5090000, 20000));
+  assert(!IecSilence(0, 5400000, 20000));
+  edited.iec = edited.passthrough = false;
+  DemuxPacket pcm;
+  bool droppedOnSwitch = edited.Drop(&pcm, true, false);
+  av_packet_free(&pkt);
+  avformat_close_input(&input);
+  return missing || missingMuted || changed || leaks || droppedOnSwitch;
+}

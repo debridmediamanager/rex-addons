@@ -1,0 +1,6 @@
+2026-12-13 21:36:45.898 bool CEdl::ProcessParserResult(const CEdlParserResult &, const CEdlParserResult &, std::chrono::milliseconds): Added MUTE edit [00:00:02.115 - 00:00:03.283]
+2026-12-13 21:36:45.898 bool CEdl::ProcessParserResult(const CEdlParserResult &, const CEdlParserResult &, std::chrono::milliseconds): Added MUTE edit [00:00:05.100 - 00:00:05.400]
+2026-12-13 21:36:55.344 ffmpeg: [truehd] Lossless check failed - expected e9, calculated 57.
+2026-12-13 21:36:57.236 demuxer seek to: 1300.000000, success
+2026-12-13 21:37:06.240 ffmpeg: [truehd] Lossless check failed - expected e9, calculated 57.
+2026-12-13 21:37:08.919 ffmpeg: [truehd] Lossless check failed - expected 34, calculated 61.

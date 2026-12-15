@@ -14,6 +14,8 @@ mod internet_archive_tests;
 mod iptv_guide_tests;
 #[cfg(test)]
 mod local_files_tests;
+#[cfg(test)]
+mod channels_tests;
 mod net;
 #[cfg(test)]
 mod peertube_podcasts_tests;

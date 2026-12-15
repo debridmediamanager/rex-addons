@@ -26,6 +26,7 @@ Select an addon name to browse its files, **Setup** for instructions or **Previe
 | Addon | What appears in Plex | Guide |
 | --- | --- | --- |
 | <a name="internet-archives-settings"></a><a name="shows"></a>[Internet Archive](addons/internet-archive/) | Public domain films, plus movies and shows you pick on archive.org | [Setup](addons/internet-archive/README.md) · [Preview](docs/images/internet-archive.png) |
+| [Channels](addons/channels/) | Live TV channels made from your own library, in the Live TV guide | [Setup](addons/channels/README.md) |
 | [Emby](addons/emby/) | Movies and shows from selected Emby libraries | [Setup](addons/emby/README.md) |
 | [Local Files](addons/local-files/) | Movies and TV episodes from folders on your computer or NAS | [Setup](addons/local-files/README.md) · [Preview](docs/images/local-files.png) |
 | [Posters](addons/posters/) | Custom artwork, AI restyles and badges for existing movies, shows and seasons | [Setup](addons/posters/README.md) · [Preview](docs/images/posters/editor.webp) |

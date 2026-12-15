@@ -37,7 +37,7 @@ fn local_videos_are_placed_by_the_addon() {
             std::env::temp_dir().join("rex-local-files-test.json"),
         )),
         prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())),
-        calls: None,
+        calls: None, library: None,
     };
     let mut config = json!({"config":{"server":"nas:32411/", "token":"example"}, "cursor":"abc.100"});
     config["host"] = json!("0.14.0");

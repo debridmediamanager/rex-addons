@@ -484,7 +484,7 @@ impl App {
     /// `signInPoll` with a code sign-in, and each of `exports`. The names it exports, or why not.
     pub fn loads(&self, manifest: &Manifest, source: &str) -> Result<Vec<String>, String> {
         let storage = Arc::new(Storage::open(PathBuf::from("/dev/null")));
-        let env = Env { addon: &manifest.id, source, hosts: manifest.hosts.clone(), storage, prober: self.prober.clone(), calls: None };
+        let env = Env { addon: &manifest.id, source, hosts: manifest.hosts.clone(), storage, prober: self.prober.clone(), calls: None, library: None };
         let mut needed: Vec<String> = Vec::new();
         if manifest.sign_in.is_some() {
             needed.extend(["signIn".to_string(), "signInPoll".into()]);
@@ -1496,7 +1496,29 @@ impl App {
             }
             false => Arc::new(|_: &str, _: &str, _: Vec<Json>| Err("addons.call: an addon called by another cannot call a third".to_string())) as Bridge,
         });
-        Env { addon: id, source, hosts: manifest.reach(config), storage, prober: self.prober.clone(), calls }
+        let library = manifest.library.then(|| {
+            let (app, name) = (self.clone(), source_name(id));
+            Arc::new(move |section: Option<&str>, after: Option<&str>| app.library(&name, section, after)) as crate::sandbox::Library
+        });
+        Env { addon: id, source, hosts: manifest.reach(config), storage, prober: self.prober.clone(), calls, library }
+    }
+
+    /// rex's library as its source reads it (`GET /rex/feed/{source}/library`): its libraries, or
+    /// one of them a page at a time.
+    fn library(&self, source: &str, section: Option<&str>, after: Option<&str>) -> Result<Json, String> {
+        let mut path = format!("/rex/feed/{source}/library");
+        if let Some(section) = section {
+            path.push_str(&format!("?section={}", encode_path(section)));
+            if let Some(after) = after {
+                path.push_str(&format!("&after={}", encode_path(after)));
+            }
+        }
+        match self.rex_call("GET", &path, None)? {
+            (200, answer) => Ok(answer),
+            // A rex from before the library read answers the feed's own 404 for an endpoint it lacks.
+            (404, answer) if answer["error"] == "no such feed endpoint" => Err("this rex cannot share its library: update rex".into()),
+            (status, answer) => Err(format!("rex answered {status}: {}", answer["error"].as_str().unwrap_or_default())),
+        }
     }
 }
 
@@ -2374,7 +2396,7 @@ mod tests {
         assert_eq!(page(json!([{"id": "a", "path": "a.mp4"}]), "0.8", true, &mut full).err().unwrap(), "items() returned more than 64 MB of ids and paths: at most 64 MB a sync");
         let mut many = Seen { ids: (0..MAX_TITLES).map(|n| n.to_string()).collect(), ..Seen::default() };
         assert_eq!(page(json!([{"id": "a", "path": "a.mp4"}]), "0.8", true, &mut many).err().unwrap(), "items() returned more than 200000 titles: at most 200000 a sync");
-        let env = Env { addon: "a", source: "", hosts: Default::default(), storage: Arc::new(Storage::open("/dev/null".into())), prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())), calls: None };
+        let env = Env { addon: "a", source: "", hosts: Default::default(), storage: Arc::new(Storage::open("/dev/null".into())), prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())), calls: None, library: None };
         let mut paged = Seen { pages: MAX_PAGES, ..Seen::default() };
         assert_eq!(pages(&env, json!({}), &manifest("0.8"), true, &none, &mut paged, |_, _| Ok(())).err().unwrap(), "items() returned 10000 pages and still a next: at most 10000 a sync");
     }

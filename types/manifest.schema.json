@@ -64,6 +64,10 @@
       "description": "The addon supplies authenticated display artwork via artwork(key, ctx).",
       "type": ["boolean", "null"]
     },
+    "library": {
+      "description": "true: the addon reads rex's library through the library global, what its films and shows are, never their files. Shown when it is installed (rex-addons 0.18).",
+      "type": ["boolean", "null"]
+    },
     "sign_in": {
       "description": "For an addon that needs the person's account on a website, such as {\"label\": \"Sign in to Example\"}. Needs \"host\": \"0.3\".",
       "type": ["object", "null"],

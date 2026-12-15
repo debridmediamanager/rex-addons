@@ -50,6 +50,8 @@ pub struct Manifest {
     pub requires: Vec<String>,
     /// Supplies authenticated display artwork through the host.
     pub artwork: bool,
+    /// Reads rex's library (`library`): what its films and shows are, never their files.
+    pub library: bool,
     pub raw: Json,
 }
 
@@ -220,6 +222,15 @@ impl Manifest {
             Some(Json::Bool(artwork)) => *artwork,
             Some(_) => return Err("manifest: artwork must be true or false".into()),
         };
+        let library = match raw.get("library") {
+            None | Some(Json::Null) => false,
+            Some(Json::Bool(library)) => *library,
+            Some(_) => return Err("manifest: library must be true or false".into()),
+        };
+        // An older rex-addons would install it and fail at its first sync.
+        if library && host.as_deref().is_none_or(|host| newer("0.18", host)) {
+            return Err("manifest: library needs \"host\": \"0.18\" or newer".into());
+        }
         // An older rex-addons would install it and never sign it in.
         if sign_in.is_some() && host.as_deref().is_none_or(|host| newer("0.3", host)) {
             return Err("manifest: sign_in needs \"host\": \"0.3\" or newer".into());
@@ -235,7 +246,7 @@ impl Manifest {
         if config.iter().any(|field| field.kind == "host") && host.as_deref().is_none_or(|host| newer("0.7", host)) {
             return Err("manifest: a host setting needs \"host\": \"0.7\" or newer".into());
         }
-        Ok(Manifest { id, name, version, description, hosts: Hosts::from(hosts), config, refresh_minutes, host, sign_in, exports, requires, artwork, raw: raw.clone() })
+        Ok(Manifest { id, name, version, description, hosts: Hosts::from(hosts), config, refresh_minutes, host, sign_in, exports, requires, artwork, library, raw: raw.clone() })
     }
 
     /// Installing refuses an addon that needs a newer rex-addons, or a sign-in kind it no longer has.
@@ -459,6 +470,9 @@ mod tests {
             (json!({"id": "a", "name": "x", "version": "1", "host": "0.5", "sign_in": {"kind": " "}}), "sign_in.kind"),
             (json!({"id": "a", "name": "x", "version": "1", "host": "0.4", "exports": ["find"]}), "\"host\": \"0.5\""),
             (json!({"id": "a", "name": "x", "version": "1", "requires": ["youtube"]}), "\"host\": \"0.5\""),
+            (json!({"id": "a", "name": "x", "version": "1", "library": true}), "library needs \"host\": \"0.18\""),
+            (json!({"id": "a", "name": "x", "version": "1", "host": "0.17", "library": true}), "library needs \"host\": \"0.18\""),
+            (json!({"id": "a", "name": "x", "version": "1", "host": "0.18", "library": "yes"}), "library must be true or false"),
             (json!({"id": "a", "name": "x", "version": "1", "host": "0.5", "exports": ["find me"]}), "function name"),
             (json!({"id": "a", "name": "x", "version": "1", "host": "0.5", "exports": "find"}), "exports must be a list"),
             (json!({"id": "a", "name": "x", "version": "1", "host": "0.5", "requires": ["YouTube"]}), "addon id"),
@@ -641,12 +655,12 @@ mod tests {
 
     #[test]
     fn host_version() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.17.0");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.18.0");
         let needing = |host: &str| Manifest::parse(&json!({"id": "a", "name": "x", "version": "1", "host": host})).unwrap();
-        for fits in ["0.17.0", "0.17", "0.16.1", "0.16.0", "0.16", "0.15.1", "0.15.0", "0.15", "0.14.0", "0.14", "0.13.1", "0.13", "0.12.4", "0.12", "0.12.0", "0.12.1", "0.13.0", "0.11", "0.11.0", "0.10", "0.10.0", "0.9", "0.9.0", "0.8", "0.7", "0.6", "0.5", "0.4", "0.3", "0.2", "0.1.9", "0"] {
+        for fits in ["0.18.0", "0.18", "0.17.0", "0.17", "0.16.1", "0.16.0", "0.16", "0.15.1", "0.15.0", "0.15", "0.14.0", "0.14", "0.13.1", "0.13", "0.12.4", "0.12", "0.12.0", "0.12.1", "0.13.0", "0.11", "0.11.0", "0.10", "0.10.0", "0.9", "0.9.0", "0.8", "0.7", "0.6", "0.5", "0.4", "0.3", "0.2", "0.1.9", "0"] {
             assert_eq!(needing(fits).check_host(), Ok(()), "{fits}");
         }
-        for too_new in ["0.17.1", "0.18", "1"] {
+        for too_new in ["0.18.1", "0.19", "1"] {
             assert_eq!(needing(too_new).check_host().unwrap_err(), format!("this addon needs rex-addons {too_new} or newer"));
         }
         assert_eq!(manifest().host, None);

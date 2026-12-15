@@ -43,6 +43,7 @@ that talks to rex's feed API directly is a rex addon too: see
 | `sign_in` | Optional: `{"label": "Sign in to Example"}` for an addon that needs the person's account on a website ([below](#signing-in-with-a-code)). `label` is what the app's button says, `Sign in to <name>` without it. `kind` is `"code"`, the default and the only one: your `signIn()` ([an older kind](#an-older-sign-in-kind)) |
 | `exports` | Optional: functions of your default export that other addons may call, such as `["findSong"]` ([below](#calling-another-addon)). Each a name of letters, digits and `_`, at most 64 characters |
 | `requires` | Optional: ids of addons whose `exports` yours calls, such as `["youtube"]`, never your own. The app shows whether each is installed, enabled and signed in |
+| `library` | Optional: `true` for an addon that builds on rex's own library, such as one that makes channels from it: it gets the `library` global ([below](#reading-rexs-library)). Needs `"host": "0.18"` |
 
 Installing refuses a manifest that breaks one of these rules, and says which.
 
@@ -68,6 +69,7 @@ repository's list. rex-addons 0.1 doesn't know the field.
 | `0.12` | A `collections()` answer of `{collections, warnings, sync_again_in}` | An older rex-addons fails the sync: `collections() must return a list of collections` |
 | `0.14` | [Poster editors](#poster-editors) | Older hosts cannot load an editor-only addon |
 | `0.15` | [External subtitles](#external-subtitles) | Earlier hosts cannot open a subtitle beside a video |
+| `0.18` | `library` ([reading rex's library](#reading-rexs-library)) | Installing refuses it: `library needs "host": "0.18" or newer` |
 
 A setting's `help` needs no `host`: an older rex-addons doesn't show it.
 
@@ -271,6 +273,7 @@ Plain JavaScript, plus these:
 | `crypto.getRandomValues(array)`, `crypto.randomUUID()` | Random numbers for a nonce or a PKCE verifier, as in browsers: `getRandomValues` fills an integer typed array, at most 65,536 bytes a call, and returns it. There's no `crypto.subtle` |
 | `await sleep(ms)` | Waits, for backing off when a website answers 429. The wait doesn't count as JavaScript time, and a sleep past the end of the call fails at once |
 | `await addons.call(id, name, ...args)` | Only with `requires`: another addon's exported function ([below](#calling-another-addon)) |
+| `await library.sections()`, `await library.items(section, after)` | Only with `"library": true`: rex's own films and shows ([below](#reading-rexs-library)) |
 
 There's nothing else: no timers (`setTimeout`, use `sleep`), no `require` or `import`, no file
 access. Each call starts fresh, so keep anything you want to remember across calls in `storage`.
@@ -732,6 +735,39 @@ const found = await addons.call("youtube", "findSong", { title: "...", artists: 
 
 Installing checks that `main.js` exports each function `exports` names. What the YouTube addon
 exports, and what each function returns: [The YouTube addon's exports](youtube.md).
+
+## Reading rex's library
+
+An addon can build on what rex already has rather than on a website: the Channels addon makes
+live TV channels out of the films and shows in rex. It asks for it in its manifest:
+
+```json
+"host": "0.18",
+"library": true
+```
+
+and reads it a library at a time:
+
+```js
+for (const section of await library.sections()) {        // [{id: "1", title: "Movies", type: "movie"}, ...]
+  let after;
+  do {
+    const page = await library.items(section.id, after);   // {items: [...], next}
+    for (const title of page.items) { /* a film, or a show with its episodes */ }
+    after = page.next;
+  } while (after);
+}
+```
+
+- Each entry is what rex shows of the title: `ratingKey`, `type`, `title`, `year`,
+  `contentRating`, `summary`, `durationMs`, Plex's `genres`, its `collections`, and a show's
+  `episodes` in season and episode order, each with its `season` and `episode`. Never a file's
+  path or a link to it: the bytes stay rex's.
+- A `ratingKey` is what a [channel from the library](https://github.com/debridmediamanager/rex/blob/main/docs/feed-api.md#channels-from-the-library)
+  names in its guide, and rex plays that title for it. The key is rex's for good.
+- It is read-only, and it is rex's whole library, every account's, as its owner sees it.
+- The time it takes counts as waiting, not as JavaScript time. A rex too old to share its
+  library fails the call with `library: this rex cannot share its library: update rex`.
 
 ## Poster editors
 

@@ -557,6 +557,43 @@ declare class URLSearchParams {
   [Symbol.iterator](): IterableIterator<[string, string]>;
 }
 
+/** One film, show or episode of rex's library, as `library.items` lists it. */
+interface LibraryEntry {
+  ratingKey: string;
+  type: "movie" | "show" | "episode";
+  title: string;
+  year?: number;
+  contentRating?: string;
+  summary?: string;
+  originallyAvailableAt?: string;
+  addedAt?: number;
+  guid?: string;
+  /** Its first version's length. */
+  durationMs?: number;
+  /** Plex's genres. */
+  genres?: string[];
+  collections?: string[];
+  /** An episode's numbers. */
+  season?: number;
+  episode?: number;
+  /** A show's episodes, in season and episode order. */
+  episodes?: LibraryEntry[];
+}
+
+/**
+ * Only with `"library": true` (rex-addons 0.18): rex's own library, read-only. What its films
+ * and shows are, never their files. Its time counts as waiting, not JavaScript time.
+ */
+declare const library: {
+  /** rex's film and show libraries. */
+  readonly sections: () => Promise<{ id: string; title: string; type: "movie" | "show" }[]>;
+  /**
+   * One library a page at a time, by ratingKey: its films, or its shows with their episodes.
+   * Ask again with `next` as `after` until there is none.
+   */
+  readonly items: (section: string, after?: string) => Promise<{ section: string; type: "movie" | "show"; items: LibraryEntry[]; next?: string }>;
+};
+
 /** Only with `requires` (rex-addons 0.5): other addons' exported functions. */
 declare const addons: {
   /**

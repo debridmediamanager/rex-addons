@@ -115,7 +115,13 @@ pub struct Env<'a> {
     pub prober: Arc<Prober>,
     /// `addons.call`, for an addon with `requires`: (addon, function, arguments) to its result.
     pub calls: Option<Bridge>,
+    /// `library`, for an addon whose manifest says `"library": true`: (section, after) to rex's
+    /// answer (`GET /rex/feed/{source}/library`); no section lists the libraries.
+    pub library: Option<Library>,
 }
+
+/// The host function behind `library`. Its time counts as waiting.
+pub type Library = Arc<dyn Fn(Option<&str>, Option<&str>) -> Result<Json, String> + Send + Sync>;
 
 /// The host function behind `addons.call`, which only some addons get. Its time counts as waiting.
 pub type Bridge = Arc<dyn Fn(&str, &str, Vec<Json>) -> Result<Json, String> + Send + Sync>;
@@ -279,6 +285,12 @@ const PRELUDE: &str = r#"
     keys: (prefix = "") => JSON.parse(host.storageKeys(String(prefix))),
   });
   const globals = { console, fetch, ffprobe, storage, sleep, URL, URLSearchParams, hash, hmac, TextEncoder, TextDecoder, crypto };
+  if (host.library) {
+    globals.library = Object.freeze({
+      sections: async () => JSON.parse(host.library("", "")).sections,
+      items: async (section, after) => JSON.parse(host.library(String(section), after == null ? "" : String(after))),
+    });
+  }
   if (host.call) {
     globals.addons = Object.freeze({
       call: async (id, name, ...args) => JSON.parse(host.call(String(id), String(name), JSON.stringify(args))),
@@ -664,6 +676,18 @@ fn install<'js>(ctx: &Ctx<'js>, env: &Env, waited: Rc<Cell<Duration>>, deadline:
             })?,
         )?;
     }
+    if let Some(library) = env.library.clone() {
+        let library_waited = waited.clone();
+        host.set(
+            "library",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, section: String, after: String| -> rquickjs::Result<String> {
+                let started = Instant::now();
+                let answer = library((!section.is_empty()).then_some(section.as_str()), (!after.is_empty()).then_some(after.as_str()));
+                library_waited.set(library_waited.get() + started.elapsed());
+                answer.map(|value| value.to_string()).map_err(|error| throw(&ctx, &format!("library: {error}")))
+            })?,
+        )?;
+    }
     ctx.globals().set("__rex", host)?;
     ctx.eval::<(), _>(PRELUDE)
 }
@@ -681,7 +705,7 @@ mod tests {
             hosts: Hosts::from(hosts.iter().map(|h| h.to_string()).collect::<Vec<_>>()),
             storage: Arc::new(Storage::open(path)),
             prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())),
-            calls: None,
+            calls: None, library: None,
         };
         call(&env, "items", &[serde_json::json!({"config": {"n": 2}})], limits)
     }
@@ -692,6 +716,32 @@ mod tests {
     fn returns_json_and_reads_config() {
         let got = run("export default { async items(ctx) { return [{id: 'a', n: ctx.config.n}]; }, open() {} };", &[], QUICK);
         assert_eq!(got.unwrap(), serde_json::json!([{"id": "a", "n": 2}]));
+    }
+
+    #[test]
+    fn library_reads_rex_through_the_host_and_only_where_the_manifest_asks() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let source = "export default { async items() {
+            return [typeof library === 'undefined' ? 'none' : 'some', await library.sections(), await library.items(2, 100300), await library.items('1')];
+        }, open() {} };";
+        let env = Env {
+            addon: "channels", source, hosts: Hosts::default(), storage: Arc::new(Storage::open(PathBuf::from("/dev/null"))),
+            prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())), calls: None,
+            library: Some(Arc::new(move |section: Option<&str>, after: Option<&str>| {
+                seen.lock().unwrap().push(format!("{section:?} {after:?}"));
+                Ok(match section {
+                    None => serde_json::json!({"sections": [{"id": "1", "type": "movie"}]}),
+                    Some(section) => serde_json::json!({"section": section, "items": [{"ratingKey": "7"}]}),
+                })
+            })),
+        };
+        let answer = call(&env, "items", &[], QUICK).unwrap();
+        assert_eq!(answer, serde_json::json!(["some", [{"id": "1", "type": "movie"}], {"section": "2", "items": [{"ratingKey": "7"}]},
+            {"section": "1", "items": [{"ratingKey": "7"}]}]));
+        assert_eq!(*asked.lock().unwrap(), vec!["None None", "Some(\"2\") Some(\"100300\")", "Some(\"1\") None"]);
+        let without = Env { library: None, ..env };
+        assert_eq!(call(&without, "items", &[], QUICK).unwrap_err().contains("library is not defined"), true);
     }
 
     #[test]
@@ -727,6 +777,7 @@ mod tests {
             hosts: Hosts::default(),
             storage: Arc::new(Storage::open(PathBuf::from("/dev/null"))),
             prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())),
+            library: None,
             calls: Some(Arc::new(move |id: &str, name: &str, args: Vec<Json>| {
                 calls_seen.lock().unwrap().push(format!("{id}.{name} {}", Json::Array(args.clone())));
                 match name {
@@ -936,7 +987,7 @@ mod tests {
                 hosts: Hosts::default(),
                 storage: Arc::new(Storage::open(path.clone())),
                 prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())),
-                    calls: None,
+                    calls: None, library: None,
             };
             call(&env, "items", &[], QUICK).unwrap()
         };
@@ -962,7 +1013,7 @@ mod tests {
             hosts: Hosts::from(vec!["*".into()]),
             storage: Arc::new(Storage::open(PathBuf::from("/dev/null"))),
             prober: Arc::new(Prober::new(Some("ffprobe".into()), "127.0.0.1:9".parse().unwrap())),
-            calls: None,
+            calls: None, library: None,
         };
         let error = call(&env, "items", &[], QUICK).unwrap_err();
         assert!(error.starts_with("ffprobe: 127.0.0.1 is not in the addon's hosts"), "{error}");

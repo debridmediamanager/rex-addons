@@ -118,7 +118,7 @@ fn an_iptv_guide_over_4_mb_is_read() {
         hosts: Hosts::from(vec![lan.to_string()]),
         storage: Arc::new(Storage::open(dir.join("storage.json"))),
         prober: Arc::new(Prober::new(Some(ffprobe.to_string_lossy().into_owned()), "127.0.0.1:9".parse().unwrap())),
-        calls: None,
+        calls: None, library: None,
     };
     let config = json!({"config": {"source": "custom", "playlist": format!("{base}/de.m3u"), "guide": format!("{base}/guide.xml"),
         "first_number": 500, "count": 5}, "last_sync": null});

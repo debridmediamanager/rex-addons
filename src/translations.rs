@@ -463,7 +463,7 @@ mod tests {
     fn run(source: &str, request: &Request) -> (Result<Translated, String>, Vec<Json>, Vec<usize>) {
         let env = Env {
             addon: "translator", source, hosts: Hosts::default(), storage: Arc::new(Storage::open("/dev/null".into())),
-            prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())), calls: None,
+            prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())), calls: None, library: None,
         };
         let (mut sent, mut progress) = (Vec::new(), Vec::new());
         let result = translate(request, &SMALL, &mut |batch| {

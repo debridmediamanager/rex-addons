@@ -50,7 +50,7 @@ fn zurg_index_and_playback() {
             std::env::temp_dir().join("rex-zurg-test.json"),
         )),
         prober: Arc::new(Prober::new(None, "127.0.0.1:9".parse().unwrap())),
-        calls: None,
+        calls: None, library: None,
     };
     let mut ctx = json!({"config":{"server":"zurg-rd:9999/", "username":"user","password":"pass","folders":["movies","shows"]}});
     let sync = |ctx| sandbox::call(&env, "items", &[ctx], sandbox::ITEMS);

@@ -142,7 +142,7 @@ impl Rig {
     }
 
     fn run(&self, source: &str, method: &str, args: &[Json]) -> Result<Json, String> {
-        let env = Env { addon: &self.addon, source, hosts: self.hosts.clone(), storage: self.storage.clone(), prober: self.prober.clone(), calls: None };
+        let env = Env { addon: &self.addon, source, hosts: self.hosts.clone(), storage: self.storage.clone(), prober: self.prober.clone(), calls: None, library: None };
         sandbox::call(&env, method, args, sandbox::ITEMS)
     }
 

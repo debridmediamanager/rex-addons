@@ -74,7 +74,7 @@ impl Fixture {
             storage: self.storage.clone(),
             prober: self.prober.clone(),
            
-            calls: None,
+            calls: None, library: None,
         };
         sandbox::call(&env, method, args, sandbox::ITEMS)
     }
@@ -149,7 +149,7 @@ fn stremio_catalogs_become_items_and_streams_are_pinned() {
     // 1.0.2 kept every pin of every title a catalog ever held.
     let pins = || {
         let env = Env { addon: "stremio", source: "export default { items() { return storage.keys('pin:'); }, open() {} };",
-            hosts: fx.hosts.clone(), storage: fx.storage.clone(), prober: fx.prober.clone(), calls: None };
+            hosts: fx.hosts.clone(), storage: fx.storage.clone(), prober: fx.prober.clone(), calls: None, library: None };
         sandbox::call(&env, "items", &[], sandbox::ITEMS).unwrap()
     };
     assert_eq!(pins().as_array().unwrap().len(), 3, "{}", pins());
@@ -173,7 +173,7 @@ fn unread_fetches_are_closed_past_the_cap() {
          }}, open() {{}} }};",
         fx.base
     );
-    let env = Env { addon: "t", source: &source, hosts: fx.hosts.clone(), storage: fx.storage.clone(), prober: fx.prober.clone(), calls: None };
+    let env = Env { addon: "t", source: &source, hosts: fx.hosts.clone(), storage: fx.storage.clone(), prober: fx.prober.clone(), calls: None, library: None };
     let got = sandbox::call(&env, "items", &[], sandbox::ITEMS).unwrap();
     assert_eq!(got, json!(["the body was already read, or closed after 32 newer unread ones", "Cinemeta"]));
 }
@@ -250,7 +250,7 @@ fn ffprobe_reads_through_the_relay() {
         storage: Arc::new(Storage::open(root.join("storage.json"))),
         prober: app.prober.clone(),
        
-        calls: None,
+        calls: None, library: None,
     };
     let config = json!({"config": {"film": format!("{base}/clip.mp4"), "live": format!("{base}/hls/index.m3u8")}});
     let got = sandbox::call(&env, "items", &[config], sandbox::ITEMS).unwrap();

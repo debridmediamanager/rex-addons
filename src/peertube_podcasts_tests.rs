@@ -109,7 +109,7 @@ impl Fixture {
             hosts: self.hosts.clone(),
             storage: self.storage.clone(),
             prober: self.prober.clone(),
-            calls: None,
+            calls: None, library: None,
         };
         let limits = if method == "items" { sandbox::ITEMS } else { sandbox::OPEN };
         sandbox::call(&env, method, args, limits)

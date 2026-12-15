@@ -119,8 +119,8 @@ def main():
     scratch = tempfile.mkdtemp(prefix="e2e-channels-")
     films = os.path.join(scratch, "source", "films")
     os.makedirs(films)
-    for name, size, seconds in (("one.mkv", "1920x800", 40), ("two.mp4", "640x480", 40), ("three.mkv", "1280x720", 40)):
-        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=%s:r=24" % size, "-f", "lavfi", "-i", "sine=r=48000",
+    for name, size, seconds in (("one.mkv", "1920x800", 330), ("two.mp4", "640x480", 330), ("three.mkv", "1280x720", 330)):
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=%s:r=12" % size, "-f", "lavfi", "-i", "sine=r=48000",
                         "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", os.path.join(films, name)], check=True)
     source_port = free_port()
     httpd = Quiet(("127.0.0.1", source_port), functools.partial(Ranged, directory=os.path.join(scratch, "source")))
@@ -151,19 +151,24 @@ def main():
         check("the source pushes three films", status == 200)
         # The addon from this checkout, with one channel of the Movies library in turn.
         data = os.path.join(scratch, "data")
-        config = os.path.join(data, "addons", "channels")
-        os.makedirs(config)
-        json.dump({"auto": False, "channels": ["5 Rex Mix: library=Movies; order=cycle"], "late": ""}, open(os.path.join(config, "config.json"), "w"))
+        # --dev takes a folder of addons: this checkout's Channels alone.
+        dev = os.path.join(scratch, "dev")
+        shutil.copytree(os.path.join(ROOT, "addons", "channels"), os.path.join(dev, "channels"))
         addons = subprocess.Popen([ADDONS, "--listen", "127.0.0.1:%d" % addons_port, "--rex", "http://127.0.0.1:%d" % rex_port,
-                                   "--data", data, "--ffprobe", FFPROBE, "--dev", os.path.join(ROOT, "addons", "channels")],
+                                   "--data", data, "--ffprobe", FFPROBE, "--dev", dev],
                                   env=env, stdout=addons_log, stderr=subprocess.STDOUT)
+        # Its settings as the app saves them, which starts a sync.
+        installed = wait(lambda: call(addons_port, "GET", "/api/addons/channels")[0] == 200, 60)
+        status, body = call(addons_port, "PUT", "/api/addons/channels/config",
+                            {"auto": False, "channels": ["5 Rex Mix: library=Movies; order=cycle"], "late": ""})
+        check("--dev installs the addon and its settings save", installed and status == 200, body[:300])
         lineup = lambda: json.loads(call(rex_port, "GET", "/livetv/dvrs")[1] or b"{}")
         ready = wait(lambda: '"5"' in json.dumps(lineup()), 90)
         if not check("the addon's sync puts channel 5 in rex's Live TV", ready, open(os.path.join(scratch, "rex-addons.log")).read()[-1500:]):
             return 1
         status, body = call(addons_port, "GET", "/api/addons/channels")
         state = json.loads(body) if status == 200 else {}
-        check("the addon reports its sync ok, without warnings", state.get("last_error") in (None, "") and not state.get("warnings"), body[:400])
+        check("the addon reports its sync ok, without warnings", state.get("state") == "idle" and not state.get("error") and state.get("warnings", {}).get("count") == 0, body[:400])
         status, body = call(rex_port, "POST", "/livetv/dvrs/2/channels/5/tune")
         tuned = json.loads(body) if status == 200 else {}
         operation = tuned.get("MediaContainer", {}).get("MediaSubscription", [{}])[0].get("MediaGrabOperation", [{}])[0]

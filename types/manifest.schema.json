@@ -65,7 +65,7 @@
       "type": ["boolean", "null"]
     },
     "library": {
-      "description": "true: the addon reads rex's library through the library global, what its films and shows are, never their files. Shown when it is installed (rex-addons 0.18).",
+      "description": "true: the addon reads rex's library through the library global: what its films and shows are, never their files (rex-addons 0.18).",
       "type": ["boolean", "null"]
     },
     "sign_in": {

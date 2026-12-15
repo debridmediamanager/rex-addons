@@ -46,8 +46,9 @@ next. Nothing is downloaded or copied: rex plays each programme from where it al
   still sync. Your numbers come first; genre channels take the numbers left, from 1.
 - **Filler between programmes**, **Programmes start on**: for every channel that doesn't say.
   Time slots need filler; without it programmes run back to back.
-- **Adult ratings start at**: 21:00 unless you change it; empty lets them air any time. A
-  channel of only such titles is black during the day.
+- **Adult ratings start at**: empty, so they air any time; with a time such as `21:00`, R, NC-17
+  and TV-MA titles only start from then until 06:00, and a channel of only such titles is black
+  during the day. A channel's own `late` overrides it.
 - **Time zone**: hours from UTC, such as `+1`, for slots, `daily` and `late`. Empty takes the
   time zone of the computer rex-addons runs on.
 

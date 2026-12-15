@@ -80,6 +80,7 @@ impl Rig {
                 Ok(answer)
             })),
         };
+        // The genre channels' test keeps the late hour on, as a person may set it.
         let mut defaults = json!({"auto": true, "auto_count": 8, "channels": [], "filler": "", "slot": "0", "late": "21:00", "utc_offset": "+0"});
         for (key, value) in config.as_object().unwrap() {
             defaults[key] = value.clone();

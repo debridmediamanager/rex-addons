@@ -874,6 +874,11 @@ impl App {
             self.register(id, &manifest, &provides)?;
             return Ok((collections(run)?, 0, true));
         }
+        // An addon that reads rex's library reads it as its source, from items(): registered first,
+        // or a first sync's read is rex's "no such source" (the Channels addon's first install).
+        if manifest.library {
+            self.register(id, &manifest, &provides)?;
+        }
         let mut ctx = call_ctx(&manifest, &config);
         ctx["reason"] = json!(reason);
         ctx["full"] = json!(run.full);
@@ -2591,6 +2596,43 @@ mod sync_tests {
         wait_idle(&app, "tv");
         assert_eq!(registered.lock().unwrap()[0]["trash"], json!(false));
         assert!(Manifest::parse(&json!({"id": "x", "name": "X", "version": "1.0.0", "trash": "no"})).is_err());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn an_addon_that_reads_the_library_is_registered_before_its_first_items() {
+        // A rex that answers a source's library read only once the source has registered, as rex does.
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let rex = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            let mut registered = false;
+            for request in server.incoming_requests() {
+                let url = request.url().to_string();
+                seen.lock().unwrap().push(format!("{} {}", request.method(), url.split('?').next().unwrap_or_default()));
+                registered |= url == "/rex/sources/addon-reader";
+                let (status, answer) = match url.contains("/library") {
+                    true if !registered => (404, json!({"error": "no such source: PUT /rex/sources/addon-reader first"})),
+                    true => (200, json!({"sections": [{"id": "1", "title": "Movies", "type": "movie"}]})),
+                    false => (200, json!({"created": 1})),
+                };
+                let _ = request.respond(tiny_http::Response::from_string(answer.to_string()).with_status_code(status));
+            }
+        });
+        let data = std::env::temp_dir().join(format!("rex-addons-library-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let app = App::new(data.clone(), rex, "127.0.0.1:9".parse().unwrap(), None, None);
+        let source = "export default { async items() { const sections = await library.sections();
+            return [{id: 'a', path: 'films/' + sections[0].title + '.mp4', media_info: {format: {format_name: 'matroska,webm'}, streams: [{}]}}]; }, open() {} };";
+        app.install(&json!({"id": "reader", "name": "Reader", "version": "1.0.0", "host": "0.18", "library": true}), source, None).unwrap();
+        assert!(app.start_sync("reader", false, "install"));
+        let status = wait_idle(&app, "reader");
+        assert_eq!(status["state"], "idle", "{status}");
+        let calls = calls.lock().unwrap();
+        let registered = calls.iter().position(|call| call == "PUT /rex/sources/addon-reader").expect("registered");
+        let read = calls.iter().position(|call| call == "GET /rex/feed/addon-reader/library").expect("read the library");
+        assert!(registered < read, "{calls:?}");
         let _ = std::fs::remove_dir_all(&data);
     }
 

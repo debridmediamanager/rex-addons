@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Channels · rex-addons</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1b; --muted: #66665f; --line: #deded8;
+    --accent: #2b5fd9; --accent-text: #ffffff; --bad: #b3261e; --good: #2e7d32; --warn-bg: #fff4e0;
+    --block: #e8eefc; --block-line: #b9c9f3; --now: #d93025; --chip: #eef0ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #1f1f1d; --text: #ececea; --muted: #a3a39c; --line: #34342f;
+      --accent: #7aa2ff; --accent-text: #0d1a3a; --bad: #ff8a80; --good: #81c784; --warn-bg: #3a2f17;
+      --block: #26314d; --block-line: #3c4e7c; --now: #ff6b5e; --chip: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 96px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 0; }
+  h3 { font-size: 1rem; margin: 0; }
+  .muted { color: var(--muted); }
+  .bad { color: var(--bad); }
+  .good { color: var(--good); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .spread { justify-content: space-between; }
+  a { color: var(--accent); }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 6px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.link { border: none; background: none; color: var(--accent); padding: 0 4px; }
+  label.field { display: block; margin-top: 14px; font-weight: 600; }
+  .help { font-weight: 400; color: var(--muted); font-size: .9rem; }
+  input[type=text], input[type=password], input[type=number], input[type=search], input[type=time], select, textarea {
+    font: inherit; margin-top: 4px; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  input.wide, select.wide, textarea { width: 100%; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip { display: inline-flex; gap: 4px; align-items: center; background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: .9rem; font-weight: 400; cursor: pointer; }
+  .chip input { margin: 0; }
+  .chip.on { border-color: var(--accent); }
+  .pick { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 6px; padding: 4px 8px; }
+  .pick label { display: flex; gap: 8px; font-weight: 400; padding: 2px 0; }
+  .message { margin-top: 12px; min-height: 1.5em; }
+  .warnings { background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; margin-top: 12px; font-size: .9rem; }
+  .warnings ul { margin: 4px 0 0; padding-left: 20px; }
+  .line { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+  .tag { font-size: .75rem; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; color: var(--muted); }
+  /* The guide: a row a channel, a block a programme, across the hours shown. */
+  .guide { position: relative; margin-top: 12px; overflow-x: auto; }
+  .guide-inner { min-width: 760px; position: relative; }
+  .hours, .lane { display: grid; grid-template-columns: 150px 1fr; }
+  .hours .track { position: relative; height: 22px; font-size: .8rem; color: var(--muted); }
+  .hours .track span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .lane { border-top: 1px solid var(--line); min-height: 46px; }
+  .lane .name { padding: 6px 8px 6px 0; font-size: .9rem; overflow: hidden; }
+  .lane .name b { font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .lane .track { position: relative; }
+  .block { position: absolute; top: 4px; bottom: 4px; background: var(--block); border: 1px solid var(--block-line); border-radius: 6px; padding: 2px 6px; font-size: .8rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .block small { display: block; color: var(--muted); }
+  .nowline { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--now); pointer-events: none; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 10px 16px; }
+  .bar .inner { max-width: 1100px; margin: 0 auto; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row spread">
+    <div>
+      <h1>Channels</h1>
+      <div class="muted"><a href="/">rex-addons</a> · your library as live TV, in Plex's Live TV guide</div>
+    </div>
+    <div id="state" class="muted" role="status"></div>
+  </div>
+  <div id="token" class="card" hidden>
+    <label class="field" for="token-input">API token
+      <div class="help">This rex-addons was started with REX_ADDONS_TOKEN. Enter it once; this browser keeps it.</div>
+    </label>
+    <input id="token-input" type="password" autocomplete="off" class="wide">
+    <div class="row" style="margin-top:12px"><button class="primary" id="token-save">Use this token</button></div>
+  </div>
+  <section class="card" aria-labelledby="guide-title">
+    <div class="row spread">
+      <h2 id="guide-title">On now and next</h2>
+      <div class="row"><button id="earlier" type="button" aria-label="Earlier">‹</button><button id="later" type="button" aria-label="Later">›</button></div>
+    </div>
+    <div id="guide" class="guide"><div class="muted">Loading the guide…</div></div>
+  </section>
+  <section class="card" aria-labelledby="mine-title">
+    <div class="row spread">
+      <h2 id="mine-title">Your channels</h2>
+      <button id="add" type="button">Add a channel</button>
+    </div>
+    <p class="help" id="defaults"></p>
+    <div id="mine"></div>
+    <div id="library-note" class="help"></div>
+  </section>
+</main>
+<div class="bar"><div class="inner">
+  <button id="save" class="primary" type="button" disabled>Save and update the guide</button>
+  <span id="message" class="message muted" role="status" style="margin:0"></span>
+</div></div>
+<script>
+"use strict";
+const $ = (tag, attrs = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "checked" || key === "value" || key === "selected") node[key] = value;
+    else if (value !== undefined && value !== null && value !== false) node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) if (child !== null && child !== undefined && child !== false) node.append(child);
+  return node;
+};
+const id = new URLSearchParams(location.search).get("addon") || "channels";
+let token = "";
+try { token = localStorage.getItem("rex-addons-token") || ""; } catch {}
+
+async function api(method, path, body) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(`/api/${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const answer = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    document.getElementById("token").hidden = false;
+    throw new Error("enter the API token above");
+  }
+  if (!response.ok) throw new Error(answer.error || `rex-addons answered ${response.status}`);
+  return answer;
+}
+document.getElementById("token-save").addEventListener("click", () => {
+  token = document.getElementById("token-input").value.trim();
+  try { localStorage.setItem("rex-addons-token", token); } catch {}
+  document.getElementById("token").hidden = true;
+  start();
+});
+
+// ---- a channel line, as the addon reads it ------------------------------------------------
+// "20 Cartoons: genres=Animation; shows=Animaniacs, Tiny Toons; order=block 2". The addon checks
+// every line again on its sync; a line this page can't read stays as it is, as text.
+
+const list = (text) => text.split(",").map((part) => part.trim()).filter(Boolean);
+const NAMES = { library: "libraries", libraries: "libraries", genres: "genres", genre: "genres", shows: "shows", show: "shows",
+  movies: "movies", films: "movies", collections: "collections", collection: "collections", ratings: "ratings", rating: "ratings" };
+
+function parseLine(line) {
+  const match = /^\s*([0-9][0-9A-Za-z._-]*)\s+([^:]+):(.*)$/.exec(line);
+  if (!match) throw new Error("start with a number and a name, then a colon");
+  const channel = { number: match[1], title: match[2].trim(), libraries: [], genres: [], shows: [], movies: [], collections: [], ratings: [],
+    years: "", order: "", block: 3, slot: "", filler: null, daily: [], late: null };
+  for (const part of match[3].split(";").map((part) => part.trim()).filter(Boolean)) {
+    const at = part.indexOf("=");
+    if (at < 1) throw new Error(`"${part}" is not key=value`);
+    const key = part.slice(0, at).trim().toLowerCase();
+    const value = part.slice(at + 1).trim();
+    if (NAMES[key]) channel[NAMES[key]] = list(value);
+    else if (key === "years") {
+      if (!/^\d{4}\s*(-\s*\d{4})?$/.test(value)) throw new Error("years is a year or a range, such as 1980-1989");
+      channel.years = value.replace(/\s+/g, "");
+    } else if (key === "order") {
+      const order = /^(shuffle|cycle|block)(?:\s+(\d+))?$/i.exec(value);
+      if (!order) throw new Error("order is shuffle, cycle or block N");
+      channel.order = order[1].toLowerCase();
+      channel.block = Math.max(1, Number(order[2] || 3));
+    } else if (key === "slot") channel.slot = String(Math.max(0, Number(value) || 0));
+    else if (key === "filler") channel.filler = value;
+    else if (key === "late") channel.late = value;
+    else if (key === "daily") channel.daily = list(value).map((entry) => {
+      const daily = /^(\d{1,2}):(\d{2})\s+(.+)$/.exec(entry);
+      if (!daily) throw new Error("daily is a time and a show, such as 20:00 Firefly");
+      return { time: `${daily[1].padStart(2, "0")}:${daily[2]}`, show: daily[3].trim() };
+    });
+    else throw new Error(`no key "${key}"`);
+  }
+  return channel;
+}
+
+function lineOf(channel) {
+  const parts = [];
+  const add = (key, value) => { if (value !== null && value !== undefined && value !== "") parts.push(`${key}=${value}`); };
+  for (const key of ["libraries", "genres", "collections", "shows", "movies", "ratings"]) {
+    if (channel[key].length) add(key === "libraries" ? "library" : key, channel[key].join(", "));
+  }
+  add("years", channel.years);
+  if (channel.order) add("order", channel.order === "block" ? `block ${channel.block}` : channel.order);
+  add("slot", channel.slot);
+  if (channel.filler !== null) add("filler", channel.filler);
+  if (channel.daily.length) add("daily", channel.daily.map((d) => `${d.time} ${d.show}`).join(", "));
+  if (channel.late !== null) add("late", channel.late);
+  return `${channel.number} ${channel.title}: ${parts.join("; ")}`;
+}
+
+// A name with a comma or a semicolon can't be written in a line: it would split there.
+const writable = (name) => !/[,;]/.test(name);
+
+// ---- the library -----------------------------------------------------------------------------
+
+const library = { sections: [], films: [], shows: [], loaded: false, error: null };
+// The libraries the addon's own channels are listed in: nothing a channel plays.
+let ownLibraries = new Set();
+
+async function readLibrary() {
+  const sections = ((await api("GET", `addons/${encodeURIComponent(id)}/library`)).sections || []).filter((s) => !ownLibraries.has(String(s.title).toLowerCase()));
+  library.sections = sections;
+  for (const section of sections) {
+    let after = null;
+    do {
+      const page = await api("GET", `addons/${encodeURIComponent(id)}/library?section=${encodeURIComponent(section.id)}${after ? `&after=${encodeURIComponent(after)}` : ""}`);
+      for (const item of page.items || []) {
+        const base = { title: item.title || "", year: item.year || 0, genres: item.genres || [], collections: item.collections || [],
+          rating: item.contentRating || "", library: section.title || "", seconds: Math.floor((item.durationMs || 0) / 1000) };
+        if (item.type === "movie" && base.seconds > 0) library.films.push(base);
+        else if (item.type === "show") {
+          const episodes = (item.episodes || []).filter((episode) => (episode.durationMs || 0) > 0).length;
+          if (episodes) library.shows.push({ ...base, episodes });
+        }
+      }
+      after = page.next || null;
+    } while (after);
+  }
+  library.loaded = true;
+}
+
+const plural = (n, word) => `${n} ${n === 1 ? word : word + "s"}`;
+const lower = (names) => names.map((name) => name.toLowerCase());
+const counted = (names) => {
+  const counts = new Map();
+  for (const name of names) counts.set(name, (counts.get(name) || 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+};
+
+/** What a channel would play, by the addon's own rule (poolOf in its main.js). */
+function pool(channel) {
+  const films = library.films.filter((film) => film.seconds >= 300);
+  const want = (names) => names.length ? lower(names) : null;
+  const libraries = want(channel.libraries), genres = want(channel.genres), collections = want(channel.collections);
+  const ratings = channel.ratings.length ? channel.ratings.map((r) => r.toUpperCase()) : null;
+  const years = channel.years ? channel.years.split("-").map(Number) : null;
+  const any = (wanted, names) => !wanted || lower(names).some((name) => wanted.includes(name));
+  const fits = (title) => (!libraries || libraries.includes(title.library.toLowerCase())) && any(genres, title.genres) &&
+    any(collections, title.collections) && (!ratings || ratings.includes(title.rating.toUpperCase())) &&
+    (!years || (title.year >= years[0] && title.year <= (years[1] || years[0])));
+  const named = channel.shows.length || channel.movies.length;
+  const shows = lower(channel.shows), movies = lower(channel.movies);
+  return {
+    films: films.filter((film) => (named ? movies.includes(film.title.toLowerCase()) : true) && fits(film)),
+    shows: library.shows.filter((show) => (named ? shows.includes(show.title.toLowerCase()) : true) && fits(show)),
+  };
+}
+
+// ---- your channels -----------------------------------------------------------------------------
+
+// Each line of the setting: {channel} once read, or {raw, error} for one this page can't read.
+let lines = [];
+let defaults = {};
+let editing = null;
+let dirty = false;
+
+function setDirty() {
+  dirty = true;
+  document.getElementById("save").disabled = false;
+  document.getElementById("message").textContent = "Not saved yet.";
+  document.getElementById("message").className = "message muted";
+}
+
+function summary(channel) {
+  const bits = [];
+  if (channel.shows.length || channel.movies.length) bits.push([...channel.shows, ...channel.movies].join(", "));
+  if (channel.genres.length) bits.push(channel.genres.join(", "));
+  if (channel.collections.length) bits.push(`collections ${channel.collections.join(", ")}`);
+  if (channel.libraries.length) bits.push(`from ${channel.libraries.join(", ")}`);
+  if (channel.ratings.length) bits.push(`rated ${channel.ratings.join(", ")}`);
+  if (channel.years) bits.push(channel.years);
+  if (!bits.length) bits.push("everything in your libraries");
+  const order = { "": "shuffled", shuffle: "shuffled", cycle: "in order", block: `${channel.block} episodes of a show in a row` }[channel.order];
+  bits.push(order);
+  if (channel.slot && channel.slot !== "0") bits.push(`starts on the ${{ 15: "quarter hour", 30: "half hour", 60: "hour" }[channel.slot] || `${channel.slot} minutes`}`);
+  if (channel.daily.length) bits.push(channel.daily.map((d) => `${d.show} at ${d.time}`).join(", "));
+  return bits.join(" · ");
+}
+
+function drawMine() {
+  const mine = document.getElementById("mine");
+  if (!lines.length) {
+    mine.replaceChildren($("p", { class: "muted" }, "None yet. Add one, or let the addon make channels from your genres (Settings)."));
+    return;
+  }
+  mine.replaceChildren(...lines.map((line, index) => {
+    if (editing === index) return editor(index);
+    if (line.raw !== undefined) {
+      const text = $("input", { type: "text", class: "wide", value: line.raw, "aria-label": "Channel line" });
+      text.addEventListener("input", () => {
+        try { lines[index] = { channel: parseLine(text.value) }; setDirty(); drawMine(); } catch (error) { lines[index] = { raw: text.value, error: error.message }; setDirty(); }
+      });
+      return $("div", { class: "card" }, $("div", { class: "bad" }, `This line has a mistake: ${line.error}`), text,
+        $("div", { class: "row", style: "margin-top:8px" }, $("button", { type: "button", onclick: () => { lines.splice(index, 1); setDirty(); drawMine(); } }, "Remove")));
+    }
+    const channel = line.channel;
+    const matched = library.loaded ? pool(channel) : null;
+    return $("div", { class: "card" },
+      $("div", { class: "row spread" },
+        $("h3", {}, `${channel.number} ${channel.title}`),
+        $("div", { class: "row" },
+          $("button", { type: "button", onclick: () => { editing = index; drawMine(); } }, "Edit"),
+          $("button", { type: "button", onclick: () => { if (confirm(`Remove ${channel.number} ${channel.title}?`)) { lines.splice(index, 1); setDirty(); drawMine(); } } }, "Remove"))),
+      $("div", {}, summary(channel)),
+      matched ? $("div", { class: matched.films.length + matched.shows.length ? "help" : "bad" }, playsText(matched)) : null);
+  }));
+}
+
+function playsText(matched) {
+  const films = matched.films.length, shows = matched.shows.length;
+  if (!films && !shows) return "Nothing in your library fits this channel yet.";
+  const parts = [];
+  if (films) parts.push(`${films} ${films === 1 ? "film" : "films"}`);
+  if (shows) parts.push(`${shows} ${shows === 1 ? "show" : "shows"} (${matched.shows.reduce((n, s) => n + s.episodes, 0)} episodes)`);
+  return `Plays ${parts.join(" and ")}.`;
+}
+
+/** Checkboxes for names, with how many titles each has. */
+function chips(label, help, options, chosen, onChange) {
+  const box = $("div", { class: "chips" });
+  const unwritable = options.filter(([name]) => !writable(name)).length;
+  for (const [name, count] of options.filter(([name]) => writable(name))) {
+    const input = $("input", { type: "checkbox", checked: lower(chosen).includes(name.toLowerCase()) });
+    const chip = $("label", { class: input.checked ? "chip on" : "chip" }, input, name, count !== undefined ? $("span", { class: "muted" }, String(count)) : null);
+    input.addEventListener("change", () => {
+      chip.className = input.checked ? "chip on" : "chip";
+      const others = chosen.filter((c) => c.toLowerCase() !== name.toLowerCase());
+      onChange(input.checked ? [...others, name] : others);
+    });
+    box.append(chip);
+  }
+  if (!options.length) box.append($("span", { class: "muted" }, "None in your library."));
+  return $("div", { class: "field" }, $("label", { class: "field" }, label, help ? $("div", { class: "help" }, help) : null), box,
+    unwritable ? $("div", { class: "help" }, `${unwritable} with a comma or semicolon in the name can't be chosen.`) : null);
+}
+
+/** A searchable list of titles to tick. */
+function titles(label, help, names, chosen, onChange) {
+  const search = $("input", { type: "search", class: "wide", placeholder: `Search ${names.length} titles`, "aria-label": `Search ${label}` });
+  const box = $("div", { class: "pick" });
+  const picked = $("div", { class: "help" });
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const chosenLower = lower(chosen);
+    const shown = names.filter((name) => writable(name) && (!q || name.toLowerCase().includes(q)))
+      .sort((a, b) => Number(chosenLower.includes(b.toLowerCase())) - Number(chosenLower.includes(a.toLowerCase())) || a.localeCompare(b)).slice(0, 200);
+    box.replaceChildren(...shown.map((name) => {
+      const input = $("input", { type: "checkbox", checked: chosenLower.includes(name.toLowerCase()) });
+      input.addEventListener("change", () => {
+        const others = chosen.filter((c) => c.toLowerCase() !== name.toLowerCase());
+        chosen = input.checked ? [...others, name] : others;
+        onChange(chosen);
+        picked.textContent = chosen.length ? `Chosen: ${chosen.join(", ")}` : "";
+      });
+      return $("label", {}, input, name);
+    }));
+    if (!shown.length) box.append($("div", { class: "muted" }, "No title matches."));
+  };
+  search.addEventListener("input", draw);
+  picked.textContent = chosen.length ? `Chosen: ${chosen.join(", ")}` : "";
+  draw();
+  return $("div", {}, $("label", { class: "field" }, label, help ? $("div", { class: "help" }, help) : null), search, box, picked);
+}
+
+function editor(index) {
+  const fresh = lines[index].channel;
+  const channel = JSON.parse(JSON.stringify(fresh));
+  const count = $("div", { class: "help", role: "status" });
+  const recount = () => { if (library.loaded) { const m = pool(channel); count.className = m.films.length + m.shows.length ? "help" : "bad"; count.textContent = playsText(m); } };
+  const changed = (key) => (value) => { channel[key] = value; recount(); };
+  const text = (key, attrs) => {
+    const input = $("input", { type: "text", value: channel[key] ?? "", ...attrs });
+    input.addEventListener("input", () => { channel[key] = input.value.trim(); recount(); });
+    return input;
+  };
+  const filmGenres = counted(library.films.flatMap((t) => t.genres)), showGenres = counted(library.shows.flatMap((t) => t.genres));
+  const genres = counted([...library.films, ...library.shows].flatMap((t) => t.genres));
+  const collections = counted([...library.films, ...library.shows].flatMap((t) => t.collections));
+  const ratings = counted([...library.films, ...library.shows].map((t) => t.rating).filter(Boolean));
+  const sections = library.sections.map((s) => [s.title, undefined]);
+  const order = $("select", { "aria-label": "Order" },
+    ...[["", "Shuffle: any title, a show's episode at random"], ["cycle", "In order: each title in turn, a show's episodes in order"], ["block", "Blocks: several episodes of one show in a row"]]
+      .map(([value, label]) => $("option", { value, selected: (channel.order || "") === value }, label)));
+  const block = $("input", { type: "number", min: "1", max: "20", value: String(channel.block), "aria-label": "Episodes in a row", style: "width:5em" });
+  const blockRow = $("span", { class: "row" }, block, "episodes in a row");
+  blockRow.hidden = channel.order !== "block";
+  order.addEventListener("change", () => { channel.order = order.value; blockRow.hidden = order.value !== "block"; });
+  block.addEventListener("input", () => { channel.block = Math.max(1, Number(block.value) || 1); });
+  const slot = $("select", { class: "wide", "aria-label": "Programmes start on" },
+    ...[["", `As the addon's settings say${defaults.slot && defaults.slot !== "0" ? ` (${defaults.slot} minutes)` : " (any minute)"}`], ["0", "Any minute, back to back"], ["15", "The quarter hour"], ["30", "The half hour"], ["60", "The hour"]]
+      .map(([value, label]) => $("option", { value, selected: (channel.slot || "") === value }, label)));
+  slot.addEventListener("change", () => { channel.slot = slot.value; });
+  const fillers = [...new Set([...collections.map(([n]) => n), ...library.sections.map((s) => s.title)])].filter(writable);
+  const filler = $("select", { class: "wide", "aria-label": "Filler" },
+    $("option", { value: "\u0000", selected: channel.filler === null }, `As the addon's settings say${defaults.filler ? ` (${defaults.filler})` : " (none)"}`),
+    $("option", { value: "", selected: channel.filler === "" }, "None"),
+    ...fillers.map((name) => $("option", { value: name, selected: channel.filler !== null && channel.filler.toLowerCase() === name.toLowerCase() }, name)));
+  filler.addEventListener("change", () => { channel.filler = filler.value === "\u0000" ? null : filler.value; });
+  const late = $("input", { type: "time", value: channel.late || "", "aria-label": "Adult ratings start at" });
+  const lateDefault = $("input", { type: "checkbox", checked: channel.late === null });
+  late.disabled = channel.late === null;
+  lateDefault.addEventListener("change", () => { late.disabled = lateDefault.checked; channel.late = lateDefault.checked ? null : late.value; });
+  late.addEventListener("input", () => { channel.late = late.value; });
+  const showNames = library.shows.map((s) => s.title).filter(writable).sort((a, b) => a.localeCompare(b));
+  const dailyBox = $("div");
+  const drawDaily = () => {
+    dailyBox.replaceChildren(...channel.daily.map((daily, at) => {
+      const time = $("input", { type: "time", value: daily.time, "aria-label": "Time" });
+      const show = $("select", { "aria-label": "Show" }, ...showNames.map((name) => $("option", { value: name, selected: name.toLowerCase() === daily.show.toLowerCase() }, name)));
+      if (!showNames.some((name) => name.toLowerCase() === daily.show.toLowerCase())) show.prepend($("option", { value: daily.show, selected: true }, `${daily.show} (not in your library)`));
+      time.addEventListener("input", () => { daily.time = time.value; });
+      show.addEventListener("change", () => { daily.show = show.value; });
+      return $("div", { class: "row" }, time, show, $("button", { type: "button", class: "link", onclick: () => { channel.daily.splice(at, 1); drawDaily(); } }, "Remove"));
+    }), showNames.length ? $("button", { type: "button", onclick: () => { channel.daily.push({ time: "20:00", show: showNames[0] }); drawDaily(); } }, "Add a daily show") : null);
+  };
+  drawDaily();
+  const number = text("number", { "aria-label": "Number", style: "width:6em" });
+  const title = text("title", { "aria-label": "Name", class: "wide" });
+  const problem = $("div", { class: "bad", role: "alert" });
+  const done = () => {
+    const taken = lines.some((line, at) => at !== index && line.channel && line.channel.number === channel.number);
+    if (!/^[0-9][0-9A-Za-z._-]*$/.test(channel.number)) return problem.textContent = "The number starts with a digit, such as 20 or 20.1.";
+    if (!channel.title || /[:]/.test(channel.title)) return problem.textContent = "Give it a name, without a colon.";
+    if (taken) return problem.textContent = `Another channel is ${channel.number}.`;
+    if (channel.years && !/^\d{4}(-\d{4})?$/.test(channel.years)) return problem.textContent = "Years is a year or a range, such as 1980-1989.";
+    if (channel.late !== null && !/^\d{1,2}:\d{2}$/.test(channel.late)) return problem.textContent = "Give the late hour, or let the settings decide.";
+    if (channel.daily.some((d) => !/^\d{1,2}:\d{2}$/.test(d.time))) return problem.textContent = "Give each daily show a time.";
+    delete channel.isNew;
+    lines[index] = { channel };
+    editing = null;
+    setDirty();
+    drawMine();
+    drawGuide();
+  };
+  const cancel = () => { if (fresh.isNew) lines.splice(index, 1); editing = null; drawMine(); };
+  recount();
+  return $("div", { class: "card", role: "group", "aria-label": `Edit ${channel.number} ${channel.title}` },
+    $("div", { class: "row" }, $("label", { class: "field", style: "margin:0" }, "Number", $("div", {}, number)),
+      $("label", { class: "field", style: "margin:0; flex:1" }, "Name", $("div", {}, title))),
+    count,
+    library.loaded ? null : $("div", { class: "bad" }, library.error ? `The library could not be read: ${library.error}` : "Reading your library…"),
+    $("h3", { style: "margin-top:16px" }, "What it plays"),
+    $("div", { class: "help" }, "Leave a group empty to take everything. Titles you name are narrowed by the rest."),
+    chips("Libraries", null, sections, channel.libraries, changed("libraries")),
+    chips("Genres", `${filmGenres.length} genres among films, ${showGenres.length} among shows`, genres, channel.genres, changed("genres")),
+    collections.length ? chips("Collections", null, collections, channel.collections, changed("collections")) : null,
+    chips("Ratings", null, ratings, channel.ratings, changed("ratings")),
+    $("div", { class: "grid2" },
+      titles("Shows", "Only these shows", library.shows.map((s) => s.title), channel.shows, changed("shows")),
+      titles("Films", "Only these films", [...new Set(library.films.filter((f) => f.seconds >= 300).map((f) => f.title))], channel.movies, changed("movies"))),
+    $("label", { class: "field" }, "Years", $("div", { class: "help" }, "A year or a range, such as 1980-1989"), text("years", { placeholder: "Any year" })),
+    $("h3", { style: "margin-top:20px" }, "How it airs"),
+    $("label", { class: "field" }, "Order", $("div", { class: "row" }, order, blockRow)),
+    $("div", { class: "grid2" },
+      $("label", { class: "field" }, "Programmes start on", slot),
+      $("label", { class: "field" }, "Filler between programmes", $("div", { class: "help" }, "Short clips played up to the next start"), filler)),
+    $("label", { class: "field" }, "Daily shows", $("div", { class: "help" }, "A show at a set time every day, its next episode each day")), dailyBox,
+    $("label", { class: "field" }, "Adult ratings start at", $("div", { class: "help" }, "R, NC-17 and TV-MA titles start only from this time until 06:00"),
+      $("div", { class: "row" }, late, $("label", { class: "chip" }, lateDefault, `As the settings say${defaults.late ? ` (${defaults.late})` : " (any time)"}`))),
+    problem,
+    $("div", { class: "row", style: "margin-top:16px" }, $("button", { type: "button", class: "primary", onclick: done }, "Done"), $("button", { type: "button", onclick: cancel }, "Cancel")));
+}
+
+document.getElementById("add").addEventListener("click", () => {
+  if (editing !== null) return;
+  const numbers = lines.map((line) => Number(line.channel?.number)).filter(Number.isFinite);
+  const number = String(Math.max(19, ...numbers) + 1);
+  lines.push({ channel: { ...parseLine(`${number} New channel:`), isNew: true } });
+  editing = lines.length - 1;
+  drawMine();
+});
+
+// ---- the guide --------------------------------------------------------------------------------
+
+let channels = [];
+let from = Math.floor(Date.now() / 1000 / 1800) * 1800 - 1800;
+const SPAN = 4 * 3600;
+const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+function drawGuide() {
+  const guide = document.getElementById("guide");
+  if (!channels.length) {
+    guide.replaceChildren($("div", { class: "muted" }, "No channel yet: the guide shows here after a sync."));
+    return;
+  }
+  const until = from + SPAN;
+  const pct = (at) => `${((Math.min(Math.max(at, from), until) - from) / SPAN) * 100}%`;
+  const hours = $("div", { class: "track" });
+  for (let at = from; at <= until; at += 1800) hours.append($("span", { style: `left:${pct(at)}` }, clock(at)));
+  const now = Date.now() / 1000;
+  const own = new Set(lines.map((line) => line.channel?.number).filter(Boolean));
+  const lanes = [...channels].sort((a, b) => String(a.number).localeCompare(String(b.number), undefined, { numeric: true })).map((channel) => {
+    const track = $("div", { class: "track" });
+    for (const p of channel.guide || []) {
+      if (p.end <= from || p.start >= until) continue;
+      const what = p.episode !== undefined && p.show ? `${p.show} · ${p.title}` : p.title;
+      track.append($("div", { class: "block", style: `left:${pct(p.start)}; width:calc(${pct(p.end)} - ${pct(p.start)})`, title: `${clock(p.start)}–${clock(p.end)} ${what}` },
+        what, $("small", {}, `${clock(p.start)}–${clock(p.end)}`)));
+    }
+    if (now >= from && now <= until) track.append($("div", { class: "nowline", style: `left:${pct(now)}` }));
+    return $("div", { class: "lane" }, $("div", { class: "name" }, $("b", {}, channel.number), channel.title, " ", own.has(channel.number) ? null : $("span", { class: "tag" }, "genre")), track);
+  });
+  guide.replaceChildren($("div", { class: "guide-inner" }, $("div", { class: "hours" }, $("div"), hours), ...lanes));
+}
+document.getElementById("earlier").addEventListener("click", () => { from -= 3600; drawGuide(); });
+document.getElementById("later").addEventListener("click", () => { from += 3600; drawGuide(); });
+
+async function readGuide() {
+  const answer = await api("GET", `addons/${encodeURIComponent(id)}/channels`);
+  channels = answer.channels || [];
+  return answer;
+}
+
+// ---- saving -----------------------------------------------------------------------------------
+
+const message = document.getElementById("message");
+const say = (text, kind = "muted") => { message.textContent = text; message.className = `message ${kind}`; };
+
+async function waitForSync() {
+  for (let i = 0; i < 600; i++) {
+    const status = await api("GET", `addons/${encodeURIComponent(id)}`);
+    if (status.state !== "syncing") return status;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("the sync is still running: reopen this page later");
+}
+
+function showWarnings(status) {
+  document.querySelectorAll(".warnings").forEach((node) => node.remove());
+  const warnings = status.warnings && status.warnings.count ? status.warnings.first : [];
+  if (status.state === "error") warnings.unshift(status.error || "the last sync failed");
+  if (!warnings.length) return;
+  document.getElementById("mine").before($("div", { class: "warnings" }, $("strong", {}, "The addon's last sync says"), $("ul", {}, warnings.map((w) => $("li", {}, w)))));
+}
+
+document.getElementById("save").addEventListener("click", async (event) => {
+  if (editing !== null) return say("Finish the channel you are editing first (Done or Cancel).", "bad");
+  event.target.disabled = true;
+  try {
+    const body = lines.map((line) => line.channel ? lineOf(line.channel) : line.raw).filter((line) => line.trim());
+    say("Saving…");
+    await api("PUT", `addons/${encodeURIComponent(id)}/config`, { channels: body });
+    dirty = false;
+    say("Saved. Planning the guide…");
+    const status = await waitForSync();
+    document.getElementById("state").textContent = status.last_sync ? `Synced ${new Date(status.last_sync * 1000).toLocaleString()}` : "";
+    await readGuide();
+    drawGuide();
+    showWarnings(status);
+    say(status.state === "error" ? "Saved, but the sync failed: see above." : "Saved. Plex's Live TV guide has it now.", status.state === "error" ? "bad" : "good");
+  } catch (error) {
+    say(error.message, "bad");
+    event.target.disabled = false;
+  }
+});
+window.addEventListener("beforeunload", (event) => { if (dirty) event.preventDefault(); });
+
+// ---- start ------------------------------------------------------------------------------------
+
+async function start() {
+  const state = document.getElementById("state");
+  try {
+    const addon = await api("GET", `addons/${encodeURIComponent(id)}`);
+    document.title = `${addon.manifest?.name || "Channels"} · rex-addons`;
+    defaults = addon.config || {};
+    ownLibraries = new Set((addon.manifest?.directories || []).flatMap((d) => [d.movies, d.shows]).filter(Boolean).map((t) => String(t).toLowerCase()));
+    const mine = Array.isArray(defaults.channels) ? defaults.channels : [];
+    lines = mine.map((raw) => { try { return { channel: parseLine(raw) }; } catch (error) { return { raw, error: error.message }; } });
+    document.getElementById("defaults").textContent = `Genre channels: ${defaults.auto === false ? "off" : `on, up to ${defaults.auto_count ?? 8}`}. ` +
+      `Filler, time slots, the late hour and the time zone for every channel are in the addon's Settings on the rex-addons page.`;
+    state.textContent = addon.state === "syncing" ? "Syncing…" : addon.last_sync ? `Synced ${new Date(addon.last_sync * 1000).toLocaleString()}` : "Not synced yet";
+    showWarnings(addon);
+    drawMine();
+    const guide = await readGuide();
+    if (!channels.length && !guide.syncing && addon.enabled) {
+      // Kept in memory: after rex-addons starts, the guide is back with a sync.
+      await api("POST", `addons/${encodeURIComponent(id)}/sync`, {}).catch(() => {});
+      await waitForSync().catch(() => {});
+      await readGuide();
+    }
+    drawGuide();
+    readLibrary().catch((error) => { library.error = error.message; document.getElementById("library-note").textContent = `The library could not be read: ${error.message}`; })
+      .finally(() => { drawMine(); document.getElementById("library-note").textContent ||= `Your library: ${plural(library.films.length, "film")} and ${plural(library.shows.length, "show")}.`; });
+  } catch (error) {
+    state.className = "bad";
+    state.textContent = error.message;
+  }
+}
+start();
+setInterval(() => { if (!document.hidden) drawGuide(); }, 60000);
+</script>
+</body>
+</html>

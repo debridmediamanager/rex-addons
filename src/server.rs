@@ -93,7 +93,11 @@ fn from_another_page(request: &Request) -> bool {
 const PAGE: &str = include_str!("settings.html");
 
 fn page(request: Request) {
-    let html = if request.url().split('?').next() == Some("/posters") { include_str!("posters.html") } else { PAGE };
+    let html = match request.url().split('?').next() {
+        Some("/posters") => include_str!("posters.html"),
+        Some("/channels") => include_str!("channels.html"),
+        _ => PAGE,
+    };
     let response = Response::from_string(html)
         .with_header(header("Content-Type", "text/html; charset=utf-8"))
         .with_header(header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"))
@@ -122,7 +126,7 @@ fn handle(app: &Arc<App>, mut request: Request, token: Option<&str>) {
             None => subtitles(app, request, &url),
         };
     }
-    let is_page = matches!(path.as_str(), "/" | "/posters") && matches!(request.method(), Method::Get | Method::Head);
+    let is_page = matches!(path.as_str(), "/" | "/posters" | "/channels") && matches!(request.method(), Method::Get | Method::Head);
     if !is_page && !path.starts_with("/api/") && !path.starts_with("/relay/") {
         let _ = request.respond(error(404, "not found"));
         return;
@@ -230,6 +234,22 @@ fn api(app: &Arc<App>, method: &Method, path: &str, query: &str, body: &str) -> 
             detail(app, &id).map(|(_, answer)| (status, answer))
         }
         (Method::Get, ["addons", id]) => detail(app, id),
+        // The channel editor's lists: rex's libraries and titles, read as the addon reads them.
+        (Method::Get, ["addons", id, "library"]) => {
+            let reads = app.addons.lock().unwrap().get(*id).map(|addon| addon.manifest.library).ok_or((404, "no such addon".to_string()))?;
+            if !reads {
+                return Err((403, "this addon does not read the library".into()));
+            }
+            let value = |key: &str| query.split('&').find_map(|pair| pair.strip_prefix(key).and_then(|v| v.strip_prefix('='))).map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned());
+            let (section, after) = (value("section"), value("after"));
+            app.library(&app::source_name(id), section.as_deref(), after.as_deref()).map(|answer| (200, answer)).map_err(|e| (502, e))
+        }
+        // The Live TV channels its last full sync gave rex, guides included.
+        (Method::Get, ["addons", id, "channels"]) => {
+            let addons = app.addons.lock().unwrap();
+            let addon = addons.get(*id).ok_or((404, "no such addon".to_string()))?;
+            Ok((200, json!({"channels": addon.channels, "last_sync": addon.last_sync, "syncing": addon.syncing})))
+        }
         (Method::Get, ["addons", id, "log"]) => {
             if !app.addons.lock().unwrap().contains_key(*id) {
                 return Err((404, "no such addon".into()));
@@ -662,6 +682,74 @@ mod tests {
         };
         assert_eq!(status(agent().get(&format!("http://{lan}:{port}/")).call()).status(), 403);
         let _ = std::fs::remove_dir_all(&app.data);
+    }
+
+    /// The channel editor's page and its two reads: the library, as an addon that reads it reads
+    /// it, and the channels its last sync gave rex, guides included.
+    #[test]
+    fn the_channel_editor_reads_the_library_and_the_channels_of_the_last_sync() {
+        // A rex that takes every push and answers a library read.
+        let rex = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let rex_url = format!("http://{}", rex.server_addr().to_ip().unwrap());
+        std::thread::spawn(move || {
+            for request in rex.incoming_requests() {
+                let url = request.url().to_string();
+                let answer = if url.contains("/library?section=1") {
+                    json!({"section": "1", "items": [{"ratingKey": "7", "type": "movie", "title": "Alpha", "genres": ["Comedy"]}]})
+                } else if url.contains("/library") {
+                    json!({"sections": [{"id": "1", "title": "Movies", "type": "movie"}]})
+                } else {
+                    json!({"created": 1})
+                };
+                let _ = request.respond(tiny_http::Response::from_string(answer.to_string()));
+            }
+        });
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        let data = std::env::temp_dir().join(format!("rex-addons-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let app = App::new(data.clone(), rex_url, addr, None, None);
+        let guide = json!([{"start": 1_800_000_000, "end": 1_800_005_400, "title": "Alpha", "type": "movie", "item": "7"}]);
+        let source = format!("export default {{ async items() {{ await library.sections();
+            return [{{id: 'c5', path: 'channels/5 Mix.m3u8', media_info: {{format: {{format_name: 'hls'}}, streams: []}},
+                     channel: {{number: '5', title: 'Mix', guide: {guide}}}}}]; }}, open() {{}} }};");
+        let channels = json!({"id": "channels", "name": "Channels", "version": "1.0.0", "host": "0.18", "library": true,
+                              "config": [{"key": "channels", "label": "My channels", "type": "list"}]});
+        app.install(&channels, &source, None).unwrap();
+        app.install(&json!({"id": "demo", "name": "Demo", "version": "1.0.0"}), "export default { items() { return []; }, open() {} };", None).unwrap();
+        let served = app.clone();
+        std::thread::spawn(move || serve(served, server, None));
+        let get = |path: &str| {
+            let response = status(agent().get(&format!("http://{addr}{path}")).call());
+            (response.status(), response.into_string().unwrap())
+        };
+        let json_of = |path: &str| -> (u16, Json) {
+            let (code, body) = get(path);
+            (code, serde_json::from_str(&body).unwrap())
+        };
+
+        let (code, page) = get("/channels?addon=channels");
+        assert!(code == 200 && page.contains("<title>Channels · rex-addons</title>"), "{code} {page}");
+        let (_, status_now) = json_of("/api/status");
+        let editors: Vec<&Json> = status_now["addons"].as_array().unwrap().iter().map(|a| &a["editor"]).collect();
+        assert!(editors.contains(&&json!("channels")) && editors.contains(&&Json::Null), "only the addon of channels: {status_now}");
+        // Its library, a page as the addon reads it; no other addon's.
+        assert_eq!(json_of("/api/addons/channels/library").1["sections"][0]["title"], "Movies");
+        assert_eq!(json_of("/api/addons/channels/library?section=1").1["items"][0]["genres"], json!(["Comedy"]));
+        assert_eq!(json_of("/api/addons/demo/library").0, 403);
+        assert_eq!(json_of("/api/addons/nobody/library").0, 404);
+        // No channels before a sync; its channels after.
+        assert_eq!(json_of("/api/addons/channels/channels").1["channels"], json!([]));
+        assert!(app.start_sync("channels", false, "manual"));
+        for _ in 0..200 {
+            if app.addons.lock().unwrap()["channels"].status()["state"] != "syncing" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let (_, answer) = json_of("/api/addons/channels/channels");
+        assert_eq!(answer["channels"], json!([{"number": "5", "title": "Mix", "guide": guide}]), "{answer}");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

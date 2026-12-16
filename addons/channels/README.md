@@ -17,6 +17,15 @@ next. Nothing is downloaded or copied: rex plays each programme from where it al
    minute, and **Kids** for titles rated for children. The channels are also a **Channels**
    library, where each one plays live too.
 
+## Edit your channels
+
+With rex-addons 0.19 or later, **Edit channels** on the Channels card of the rex-addons page
+opens the channel editor: the guide of what is on now and next, and your channels one by one.
+Pick what each plays from your own libraries, genres, collections, ratings, shows and films, with
+how many titles fit, then how it airs: in order or shuffled, time slots, filler, daily shows and
+the late hour. **Save and update the guide** syncs and shows the new guide. It writes the same
+lines as **My channels** below, so either way works.
+
 ## Settings
 
 - **Make channels from my genres**, **How many genre channels**: on by default, 8.

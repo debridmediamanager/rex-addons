@@ -227,6 +227,9 @@ pub struct Addon {
     /// What it does (`GROUPS`), as installing found: kept in `state.json`, as nothing runs its
     /// main.js on a start. An older host's `state.json` has none: it installed addons of titles only.
     pub provides: Vec<String>,
+    /// The Live TV channels its last full sync pushed (`channel` of each item), for the channel
+    /// editor's guide. Kept in memory only: a sync after a start brings them back.
+    pub channels: Vec<Json>,
 }
 
 impl Addon {
@@ -253,6 +256,9 @@ impl Addon {
             "items": self.items, "held": self.held, "last_sync": self.last_sync, "error": error,
             "error_kind": error_kind,
             "warnings": {"count": self.warned, "first": self.warnings}, "provides": self.provides,
+            // The channel editor, for an addon that makes channels from the library: its
+            // "channels" list setting, one channel a line.
+            "editor": (m.library && m.config.iter().any(|f| f.key == "channels" && f.kind == "list")).then_some("channels"),
             "sign_in": m.sign_in.as_ref().map(|sign_in| json!({
                 "label": sign_in.label, "kind": sign_in.kind, "account": self.account, "error": self.sign_in_error,
                 "pending": self.pending.as_ref().map(|p| json!({"code": p.code, "url": p.url, "expires_at": p.expires_at})),
@@ -888,6 +894,7 @@ impl App {
         }
         let session = format!("{}-{}", now(), std::process::id());
         let (mut part, mut fresh, mut held, mut removed) = (0, HashMap::new(), BTreeSet::new(), Vec::new());
+        let mut channels = Vec::new();
         let (full, mut seen) = (run.full, Seen::default());
         let paged = pages(&env, ctx, &manifest, full, &deleted, &mut seen, |page, last| {
             let Page { mut items, left_out, partial, removed: gone, notes, restored, again_in, .. } = page;
@@ -928,6 +935,7 @@ impl App {
                 return self.upsert(id, &items);
             }
             fresh.extend(index_of(&items));
+            channels.extend(items.iter().filter_map(|item| item.get("channel").filter(|c| c.is_object()).cloned()));
             held.extend(items.iter().filter(|i| !probed(i)).map(id_of));
             let mut force = force;
             if last {
@@ -976,6 +984,9 @@ impl App {
             addon.held_ids = held;
             addon.probes.retain(|key, _| seen.ids.contains(key));
             addon.probe_failures.retain(|key, _| seen.ids.contains(key));
+        }
+        if every {
+            addon.channels = channels;
         }
         let ids = addon.paths.iter().filter(|(path, item)| path == item).count();
         let held = addon.held_ids.iter().filter(|h| addon.paths.get(*h) == Some(h)).count();
@@ -1510,7 +1521,7 @@ impl App {
 
     /// rex's library as its source reads it (`GET /rex/feed/{source}/library`): its libraries, or
     /// one of them a page at a time.
-    fn library(&self, source: &str, section: Option<&str>, after: Option<&str>) -> Result<Json, String> {
+    pub(crate) fn library(&self, source: &str, section: Option<&str>, after: Option<&str>) -> Result<Json, String> {
         let mut path = format!("/rex/feed/{source}/library");
         if let Some(section) = section {
             path.push_str(&format!("?section={}", encode_path(section)));
@@ -2226,6 +2237,7 @@ fn load(path: &Path) -> Result<Addon, String> {
         pending: None,
         provides: serde_json::from_value(state["provides"].clone()).unwrap_or_else(|_| vec!["content".to_string()]),
         answers: ANSWERS.fetch_add(1, Ordering::Relaxed),
+        channels: Vec::new(),
     };
     remember_secrets(&addon);
     // An error saved by an older host may still hold a secret.

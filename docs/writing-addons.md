@@ -70,6 +70,7 @@ repository's list. rex-addons 0.1 doesn't know the field.
 | `0.14` | [Poster editors](#poster-editors) | Older hosts cannot load an editor-only addon |
 | `0.15` | [External subtitles](#external-subtitles) | Earlier hosts cannot open a subtitle beside a video |
 | `0.18` | `library` ([reading rex's library](#reading-rexs-library)) | Installing refuses it: `library needs "host": "0.18" or newer` |
+| `0.19` | The [channel editor](api.md#the-channel-editor-get-channelsaddonid) for an addon with `library` and a `list` setting `channels` | Not checked: an older rex-addons shows the setting as a list only |
 
 A setting's `help` needs no `host`: an older rex-addons doesn't show it.
 

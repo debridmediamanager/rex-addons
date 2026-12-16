@@ -81,6 +81,18 @@ more (one per line, or separated by commas) with **Add to the list**; **Save** s
 token once and keeps it in that browser. Like the API it answers only this device and a `Host` of
 its own; it fetches nothing from elsewhere, and no other page may frame it.
 
+### The channel editor: `GET /channels?addon={id}`
+
+For an addon whose `editor` is `channels` (the Channels addon), **Edit channels** on its card opens
+a page of its own, under the same rules as the settings page. It shows the guide of the addon's
+last sync, on now and the next hours, and the addon's `channels` setting a channel at a time: each
+one's libraries, genres, collections, ratings, shows, films and years picked from the library as
+the addon reads it (`GET /api/addons/{id}/library`), with how many titles it would play; its order,
+time slots, filler, daily shows and late hour. **Save and update the guide** sends the lines with
+`PUT /api/addons/{id}/config` and shows the guide that sync planned, or what it left out. A line
+it can't read stays as text to correct. A title whose name holds a comma or a semicolon can't be
+picked: a line would split there.
+
 ### `GET /api/status`
 
 ```json
@@ -108,6 +120,7 @@ its own; it fetches nothing from elsewhere, and no other page may frame it.
 | `update_available` | Its repository offers a higher `version` |
 | `update_hosts` | When `update_available`, the hosts that version would reach, so the app can ask before an update widens them; `null` otherwise |
 | `update_host_settings` | When `update_available`, the labels of the `host` settings that version adds (a setting it turns into one counts, and its saved value is cleared), such as `["Server"]`; `[]` when none, `null` otherwise. Each is an address the person may be asked for, which the addon would then reach |
+| `editor` | `channels` for an addon that reads the library (`"library": true`) and has a `list` setting `channels`, one channel a line: the [channel editor](#the-channel-editor-get-channelsaddonid) edits it. `null` otherwise |
 | `provides` | The capabilities its `main.js` exports. `content` pairs `items` with `open`, `subtitles` pairs `subtitles` with `subtitle`, `translate` translates subtitles, and `collections` curates existing titles. The `posters` group supplies a [poster editor](writing-addons.md#poster-editors). Editor-only addons have no sync and return 409 on manual sync. For a collections-only addon, `items` counts the titles matched in rex. |
 | `requires` | One entry per addon its manifest `requires`: `{"id": "youtube", "ok": true, "reason": null}`, or `ok: false` with `reason` `"not installed"`, `"disabled"` or `"sign in needed"`, for the app to say what to do first. `[]` for an addon that requires none |
 | `sign_in` | `null` for an addon that needs no account. Else `{"label": "Sign in to Example", "kind": "code", "account": "name" or null, "pending": {"code": "ABCD-EFGH", "url": "https://example.com/device", "expires_at": 1794330057} or null, "error": "..." or null}`: `label` for the button; `kind` how it signs in, always `code` but for an addon whose `error_kind` is `update` (treat any other kind as that); `account` the name it is signed in as; `pending`, while a sign-in waits, the code to show and the address to type it at, until `expires_at` (Unix seconds); `error` why the last sign-in failed or the website signed it out. An addon with `sign_in` and no `account` doesn't sync (its error is `sign in first`, kind `sign_in`) and isn't retried, and its titles answer `502` to rex. Read the addon every couple of seconds while `pending` is set: it turns `null` with `account` set once the person entered the code, or with `error` set when the sign-in failed or expired |
@@ -182,6 +195,26 @@ most the last 300 are kept, in memory only, each cut to 4 KB.
 ```
 
 `at` is Unix seconds. `400` when `lines` isn't a whole number, `404` for an addon it doesn't know.
+
+### `GET /api/addons/{id}/library`
+
+rex's libraries and titles, read as the addon reads them through its `library` global (rex's
+`GET /rex/feed/{source}/library`): without `section`, `{"sections": [{"id", "title", "type"}]}`;
+`?section=<id>&after=<ratingKey>` a page of it, `{"section", "items", "next"}`. Only for an addon
+whose manifest has `"library": true` (`403` for another, `404` for an addon it doesn't know);
+`502` with rex's reason when rex can't answer, such as a rex too old to share its library.
+
+### `GET /api/addons/{id}/channels`
+
+The Live TV channels the addon's last sync that sent every title gave rex: each item's `channel`
+(`number`, `title`, `guide`) as the addon returned it.
+
+```json
+{"channels": [{"number": "20", "title": "Laughs", "guide": [{"start": 1797465600, "end": 1797471000,
+  "title": "Alpha", "type": "movie", "item": "1001"}]}], "last_sync": 1797465601, "syncing": false}
+```
+
+Kept in memory: `[]` after rex-addons starts, until the addon syncs again.
 
 ### `POST /api/addons/{id}/sync`
 

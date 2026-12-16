@@ -274,6 +274,8 @@ function plan(channel, pool, clips, state, until, offset) {
   const slot = (channel.slot || 0) * 60;
   let guard = 0;
   while (state.end < until && guard++ < 5000) {
+    // Where the order stood before the next programme, to go back to if it is planned again.
+    if (!state.mark) state.mark = markOf(state);
     state.draws = (state.draws || 0) + 1;
     const at = state.end;
     const daily = nextDaily(channel, pool, at, offset);
@@ -305,7 +307,8 @@ function plan(channel, pool, clips, state, until, offset) {
       const gap = daily && daily.when > at ? daily.when - at : 1800;
       const play = fill(gap, clips, next);
       if (play.length) {
-        state.guide.push({ start: at, end: at + gap, title: daily ? `Coming up: ${daily.show.title}` : channel.title, type: "movie", play });
+        state.guide.push({ start: at, end: at + gap, title: daily ? `Coming up: ${daily.show.title}` : channel.title, type: "movie", play,
+                           _undo: undoOf(state) });
       }
       state.end = at + gap;
       continue;
@@ -323,11 +326,48 @@ function plan(channel, pool, clips, state, until, offset) {
     if (!kept.summary) delete kept.summary;
     if (!kept.categories || !kept.categories.length) delete kept.categories;
     if (play.length === 1 && !chosen.cut) kept.item = chosen.key; else kept.play = play;
-    if (state.aired[chosen.key]) kept.previously_shown = true;
+    const firstAiring = !state.aired[chosen.key];
+    if (!firstAiring) kept.previously_shown = true;
     state.aired[chosen.key] = 1;
+    kept._undo = undoOf(state, firstAiring ? chosen.key : null);
     state.guide.push(kept);
     state.end = end;
   }
+}
+
+/** The order's state before a programme: what a replan starts again from. */
+function markOf(state) {
+  return { turn: state.turn, block: state.block ? { ...state.block } : null, recent: [...state.recent],
+           draws: state.draws || 0, cursor: { ...state.cursor } };
+}
+
+/** What undoes a programme just planned: the order as it stood before it, and only the episode
+ *  places it moved (`null`: none before), so a stored guide stays small. */
+function undoOf(state, aired) {
+  const { cursor, ...mark } = state.mark;
+  const moved = {};
+  for (const key of Object.keys(state.cursor)) if (cursor[key] !== state.cursor[key]) moved[key] = key in cursor ? cursor[key] : null;
+  state.mark = null;
+  return { ...mark, cursor: moved, aired };
+}
+
+/** Keeps the first `count` programmes of the guide and puts the order back to where it stood
+ *  after the last of them, as if the rest had never been planned. */
+function truncate(state, count) {
+  const dropped = state.guide.slice(count);
+  state.guide = state.guide.slice(0, count);
+  state.mark = null;
+  if (dropped.length && dropped[0]._undo) {
+    const { turn, block, recent, draws } = dropped[0]._undo;
+    Object.assign(state, { turn, block, recent, draws });
+    // Latest first, so each episode place ends where the first dropped programme found it.
+    for (const entry of [...dropped].reverse()) {
+      const undo = entry._undo || { cursor: {} };
+      for (const [key, at] of Object.entries(undo.cursor)) if (at === null) delete state.cursor[key]; else state.cursor[key] = at;
+      if (undo.aired) delete state.aired[undo.aired];
+    }
+  }
+  state.end = state.guide.length ? state.guide[state.guide.length - 1].end : 0;
 }
 
 // ---- the sync -----------------------------------------------------------------------------
@@ -385,16 +425,13 @@ export default {
       let state = stored && stored.definition === definition ? stored : null;
       if (stored && !state) {
         // Changed: what is on air stays, the rest is planned again.
-        state = { ...stored, definition, guide: stored.guide.filter((entry) => entry.start <= now) };
-        state.end = state.guide.length ? state.guide[state.guide.length - 1].end : now;
+        state = { ...stored, definition };
+        truncate(state, state.guide.filter((entry) => entry.start <= now).length);
       }
       if (!state) state = { definition, guide: [], end: now, cursor: {}, recent: [], aired: {} };
       // A row gone from the library: the guide is planned again from its programme on.
       const gone = state.guide.findIndex((entry) => entry.end > now && keysOf(entry).some((key) => !known.has(key)));
-      if (gone >= 0) {
-        state.guide = state.guide.slice(0, gone);
-        state.end = Math.max(now, state.guide.length ? state.guide[state.guide.length - 1].end : now);
-      }
+      if (gone >= 0) truncate(state, gone);
       state.guide = state.guide.filter((entry) => entry.end > now - BEHIND);
       if (state.end < now) state.end = now;
       plan(channel, pool, clips, state, now + AHEAD, offset);
@@ -410,7 +447,7 @@ export default {
         display: { title: channel.title, summary: `Channel ${channel.number}, made from your library by the Channels addon.` },
         // rex describes a channel from the library itself; this marks it as probed for the host.
         media_info: { format: { format_name: "hls" }, streams: [] },
-        channel: { number: channel.number, title: channel.title, guide: state.guide },
+        channel: { number: channel.number, title: channel.title, guide: state.guide.map(({ _undo, ...entry }) => entry) },
       });
     }
     for (const key of storage.keys(STATE)) if (!kept.has(key)) storage.delete(key);

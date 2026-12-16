@@ -275,8 +275,46 @@ fn a_changed_channel_or_a_row_gone_is_planned_again_from_there_on() {
     }
     let replanned = rig.sync(json!({"auto": false, "channels": ["80 Comedy: genres=Comedy, Family"]})).unwrap();
     let replanned = guide(channel(&replanned, "80"));
-    assert_eq!(replanned[..3], after[..3], "what came before it stays");
+    // Shuffled, the gone film may also be an earlier programme: the guide is planned again from
+    // its first.
+    let first = after.iter().position(|p| played(p).contains(&gone)).unwrap();
+    assert_eq!(replanned[..first], after[..first], "what came before it stays");
     assert!(replanned.iter().all(|p| !played(p).contains(&gone)), "the gone film is planned no more");
+}
+
+/// A replan carries on from the last programme it keeps, as if the dropped ones were never
+/// planned: the next episode in order, nothing skipped, no "previously shown" from them. Before,
+/// it carried on from the end of the two days it threw away.
+#[test]
+fn a_changed_channel_carries_on_from_the_programme_it_keeps() {
+    let rig = Rig::new("replan-cycle");
+    let first = rig.sync(json!({"auto": false, "channels": ["81 Toons: shows=Animaniacs; order=cycle"]})).unwrap();
+    let before = guide(channel(&first, "81")).clone();
+    // Filler, which plays only between time slots: the guide planned again is the one it had.
+    let changed = rig.sync(json!({"auto": false, "channels": ["81 Toons: shows=Animaniacs; order=cycle; filler=Commercials"]})).unwrap();
+    let after = guide(channel(&changed, "81"));
+    assert_eq!(after[0], before[0], "the programme on air stays");
+    assert_eq!(after[1]["title"], before[1]["title"], "then the next episode in order, not one two days on");
+    assert_eq!(after, &before, "and the rest as before");
+    assert!(after.iter().all(|p| p.get("_undo").is_none()), "what a replan needs stays with the addon");
+}
+
+#[test]
+fn a_row_gone_carries_on_from_the_programme_before_it() {
+    let rig = Rig::new("replan-gone");
+    let config = json!({"auto": false, "channels": ["82 Toons: shows=Animaniacs; order=cycle"]});
+    let first = rig.sync(config.clone()).unwrap();
+    let before = guide(channel(&first, "82")).clone();
+    let gone = played(&before[3])[0].clone();
+    {
+        let mut library = rig.library.lock().unwrap();
+        let show = library["2"].as_array_mut().unwrap().iter_mut().find(|show| show["title"] == "Animaniacs").unwrap();
+        show["episodes"].as_array_mut().unwrap().retain(|episode| episode["ratingKey"] != gone.as_str());
+    }
+    let replanned = rig.sync(config).unwrap();
+    let replanned = guide(channel(&replanned, "82"));
+    assert_eq!(replanned[..3], before[..3], "what came before it stays");
+    assert_eq!(replanned[3]["title"], before[4]["title"], "then the episode after the gone one: {}", replanned[3]);
 }
 
 #[test]

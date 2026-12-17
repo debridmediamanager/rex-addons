@@ -196,7 +196,8 @@ function lineOf(channel) {
   add("years", channel.years);
   if (channel.order) add("order", channel.order === "block" ? `block ${channel.block}` : channel.order);
   add("slot", channel.slot);
-  if (channel.filler !== null) add("filler", channel.filler);
+  // "None" is an empty filler, said as such: left out, the addon's own filler would play.
+  if (channel.filler !== null) parts.push(`filler=${channel.filler}`);
   if (channel.daily.length) add("daily", channel.daily.map((d) => `${d.time} ${d.show}`).join(", "));
   if (channel.late !== null) add("late", channel.late);
   return `${channel.number} ${channel.title}: ${parts.join("; ")}`;

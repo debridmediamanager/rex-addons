@@ -340,7 +340,8 @@ function chips(label, help, options, chosen, onChange) {
     input.addEventListener("change", () => {
       chip.className = input.checked ? "chip on" : "chip";
       const others = chosen.filter((c) => c.toLowerCase() !== name.toLowerCase());
-      onChange(input.checked ? [...others, name] : others);
+      chosen = input.checked ? [...others, name] : others;
+      onChange(chosen);
     });
     box.append(chip);
   }

@@ -70,3 +70,34 @@ test("a line the editor reads it writes again unchanged", () => {
     assert.equal(editor.lineOf(editor.parseLine(line)), line);
   }
 });
+
+// Ticking two genres in one edit wrote only the last: each chip worked out the new choice from the
+// list the form was drawn with, never from the ticks since (rex-addons 0.19, 2026-12-18: Horror and
+// Science Fiction ticked, "genres=Horror" saved). Libraries, collections and ratings shared it.
+test("ticking several chips in one edit keeps every tick", () => {
+  const start = page.indexOf("/** Checkboxes for names"), end = page.indexOf("/** A searchable list", start);
+  assert.ok(start >= 0 && end > start);
+  const context = vm.createContext({});
+  vm.runInContext(`
+    const writable = (name) => !/[,;]/.test(name);
+    const lower = (names) => names.map((name) => name.toLowerCase());
+    const inputs = [];
+    function $(tag, attrs = {}, ...children) {
+      const el = { tag, ...attrs, children, listeners: {}, append(...c) { this.children.push(...c); },
+        addEventListener(type, fn) { this.listeners[type] = fn; } };
+      if (tag === "input") inputs.push(el);
+      return el;
+    }
+    ${page.slice(start, end)}
+    this.out = { chips, inputs };`, context);
+  const { chips, inputs } = context.out;
+  let saved = null;
+  chips("Genres", null, [["Horror", 20], ["Science Fiction", 13], ["Western", 14]], [], (value) => { saved = value; });
+  const tick = (at, checked) => { inputs[at].checked = checked; inputs[at].listeners.change(); };
+  tick(1, true);
+  tick(0, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), ["Science Fiction", "Horror"]);
+  tick(2, true);
+  tick(1, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), ["Horror", "Western"]);
+});

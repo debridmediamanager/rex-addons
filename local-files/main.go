@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -76,6 +77,10 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 	tracks := map[string][]subtitle{}
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if d != nil && d.IsDir() && systemFolder(dir, name, err) {
+				log.Printf("skipped %q on %s: %v", name, dir, err)
+				return fs.SkipDir
+			}
 			return err
 		}
 		if name == "." {
@@ -277,6 +282,13 @@ func readToken() (string, error) {
 		return "", fmt.Errorf("set REX_LOCAL_TOKEN or REX_LOCAL_TOKEN_FILE to supply at least 24 printable ASCII characters without spaces")
 	}
 	return token, nil
+}
+
+// systemFolder reports whether a folder that failed to open is one Windows keeps for itself at the
+// top of a drive, such as Recovery. Any other unreadable folder fails the scan, so that videos
+// behind it never look deleted.
+func systemFolder(dir, name string, err error) bool {
+	return errors.Is(err, fs.ErrPermission) && filepath.Dir(dir) == dir && name != "." && !strings.Contains(name, "/")
 }
 
 // holdsSystem reports whether dir is the top of the disk the system runs from, which is no media

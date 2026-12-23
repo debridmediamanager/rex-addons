@@ -67,7 +67,7 @@ Repeat any folder flag for separate disks. Pick non-overlapping folders.
 - Season zero is for specials. For `S01E02E03` and `S01E02-E03`, rex lists the file on the first episode.
 - Add an IMDb or TMDB ID like `{tmdb-45745}` to a movie filename or its parent folder. For TV, use the **show’s** ID on its folder or before the episode number. Without IDs, the addon uses local names and numbers. Use **Fix Match** in Plex to identify the title. The addon sends no filenames to a search service.
 - Put `poster.jpg` in a movie or show folder. A video can have its own picture, like `Sintel (2010)-poster.jpg` beside `Sintel (2010).mp4`, or an episode’s `-thumb.jpg`. JPEG, PNG and WebP work. Plex metadata takes precedence when a title is matched.
-- The helper walks subfolders, skips dotfiles, hidden dot directories, symbolic links, empty files and the `System Volume Information` and `$RECYCLE.BIN` folders at the top of a Windows drive, and serves indexed videos and associated artwork and subtitles by ID.
+- The helper walks subfolders, skips dotfiles, hidden dot directories, symbolic links, empty files and the `System Volume Information` and `$RECYCLE.BIN` folders at the top of a Windows drive (and any other folder there that Windows keeps closed), and serves indexed videos and associated artwork and subtitles by ID.
 
 ### External subtitles
 

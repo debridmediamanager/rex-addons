@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -291,5 +292,18 @@ func TestHoldsSystem(t *testing.T) {
 		if holdsSystem(dir) {
 			t.Errorf("%s was refused", dir)
 		}
+	}
+}
+
+// E: of a user's PC, December 2026: "openat Recovery: Access is denied." stopped the helper.
+func TestSystemFolder(t *testing.T) {
+	drive := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	denied := &fs.PathError{Op: "openat", Path: "Recovery", Err: fs.ErrPermission}
+	if !systemFolder(drive, "Recovery", denied) {
+		t.Error("a closed folder at the top of a drive fails the scan")
+	}
+	if systemFolder(drive, ".", denied) || systemFolder(drive, "Airwolf/Season 1", denied) ||
+		systemFolder(t.TempDir(), "Airwolf", denied) || systemFolder(drive, "Airwolf", fs.ErrNotExist) {
+		t.Error("a scan that misses videos counts as complete")
 	}
 }

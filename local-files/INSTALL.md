@@ -25,7 +25,7 @@ $env:REX_LOCAL_TOKEN_FILE = Join-Path $HOME "local-files.token"
 
 ## Connect and upgrade
 
-Omit the flag and path for a library you do not have. Keep the helper running. In rex-addons install **Local Files**, then enter the helper address including the port and the same password in **Settings**. Save and check **Local Movies** and **Local TV Shows** in Plex.
+For a whole drive write `-shows E:\` without quotes. Omit the flag and path for a library you do not have. Keep the helper running. In rex-addons install **Local Files**, then enter the helper address including the port and the same password in **Settings**. Save and check **Local Movies** and **Local TV Shows** in Plex.
 
 To upgrade, verify and extract the new package into another folder. Stop the old helper and start the new one with the same paths, address and password file. Check its version and choose **Sync now**. Unchanged files on the same filesystem under the same root keep their IDs. Keep the old binary until playback and seeking work.
 

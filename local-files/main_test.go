@@ -254,3 +254,23 @@ func TestSidecars(t *testing.T) {
 	read()
 	request(t, l, "GET", old, l.token, "", 404)
 }
+
+// A whole Windows drive as a media folder has two folders at its top that only Windows reads. An
+// unreadable folder fails a scan, so they are skipped; a folder of that name further down is not.
+func TestDriveRoot(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "Airwolf/Airwolf S01E01.mkv")
+	put(t, dir, "Airwolf/$RECYCLE.BIN/Airwolf S01E02.mkv")
+	put(t, dir, "$Recycle.Bin/S-1-5-21/deleted.mkv")
+	put(t, dir, "System Volume Information/tracking.mkv")
+	closed := filepath.Join(dir, "System Volume Information")
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(closed, 0700) })
+	l := &library{roots: map[string]string{dir: "shows"}, token: "test"}
+	request(t, l, "GET", "/v1/list", l.token, "", 200)
+	if c := l.current.Load(); len(c.videos) != 2 {
+		t.Fatalf("got %d videos, want the 2 in Airwolf: %+v", len(c.videos), c.videos)
+	}
+}

@@ -87,6 +87,10 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 			}
 			return nil
 		}
+		// The top of a Windows drive: only Windows may read the first, the second holds deleted files.
+		if d.IsDir() && (strings.EqualFold(name, "System Volume Information") || strings.EqualFold(name, "$RECYCLE.BIN")) {
+			return fs.SkipDir
+		}
 		if !d.Type().IsRegular() {
 			return nil
 		}

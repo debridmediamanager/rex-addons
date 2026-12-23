@@ -78,7 +78,6 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if d != nil && d.IsDir() && systemFolder(dir, name, err) {
-				log.Printf("skipped %q on %s: %v", name, dir, err)
 				return fs.SkipDir
 			}
 			return err
@@ -92,8 +91,7 @@ func (c *catalog) scan(dir, mode string, allowEmpty bool) error {
 			}
 			return nil
 		}
-		// The top of a Windows drive: only Windows may read the first, the second holds deleted files.
-		if d.IsDir() && (strings.EqualFold(name, "System Volume Information") || strings.EqualFold(name, "$RECYCLE.BIN")) {
+		if d.IsDir() && systemFolder(dir, name, nil) {
 			return fs.SkipDir
 		}
 		if !d.Type().IsRegular() {
@@ -284,11 +282,15 @@ func readToken() (string, error) {
 	return token, nil
 }
 
-// systemFolder reports whether a folder that failed to open is one Windows keeps for itself at the
-// top of a drive, such as Recovery. Any other unreadable folder fails the scan, so that videos
-// behind it never look deleted.
+// systemFolder reports whether a folder is one Windows keeps at the top of every drive: its own data,
+// deleted files, and Recovery where it is closed. Any other unreadable folder fails the scan, so
+// that videos behind it never look deleted.
 func systemFolder(dir, name string, err error) bool {
-	return errors.Is(err, fs.ErrPermission) && filepath.Dir(dir) == dir && name != "." && !strings.Contains(name, "/")
+	if filepath.VolumeName(dir) == "" || filepath.Dir(dir) != dir {
+		return false
+	}
+	return strings.EqualFold(name, "System Volume Information") || strings.EqualFold(name, "$RECYCLE.BIN") ||
+		strings.EqualFold(name, "Recovery") && errors.Is(err, fs.ErrPermission)
 }
 
 // holdsSystem reports whether dir is the top of the disk the system runs from, which is no media
@@ -298,6 +300,7 @@ func holdsSystem(dir string) bool {
 		return false
 	}
 	drive, system := filepath.VolumeName(dir), os.Getenv("SystemDrive")
+	drive = strings.TrimPrefix(strings.TrimPrefix(drive, `\\?\`), `\\.\`)
 	return drive == "" || system == "" || strings.EqualFold(drive, system)
 }
 

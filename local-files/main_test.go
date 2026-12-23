@@ -257,31 +257,11 @@ func TestSidecars(t *testing.T) {
 	request(t, l, "GET", old, l.token, "", 404)
 }
 
-// A whole Windows drive as a media folder has two folders at its top that only Windows reads. An
-// unreadable folder fails a scan, so they are skipped; a folder of that name further down is not.
-func TestDriveRoot(t *testing.T) {
-	dir := t.TempDir()
-	put(t, dir, "Airwolf/Airwolf S01E01.mkv")
-	put(t, dir, "Airwolf/$RECYCLE.BIN/Airwolf S01E02.mkv")
-	put(t, dir, "$Recycle.Bin/S-1-5-21/deleted.mkv")
-	put(t, dir, "System Volume Information/tracking.mkv")
-	closed := filepath.Join(dir, "System Volume Information")
-	if err := os.Chmod(closed, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(closed, 0700) })
-	l := &library{roots: map[string]string{dir: "shows"}, token: "test"}
-	request(t, l, "GET", "/v1/list", l.token, "", 200)
-	if c := l.current.Load(); len(c.videos) != 2 {
-		t.Fatalf("got %d videos, want the 2 in Airwolf: %+v", len(c.videos), c.videos)
-	}
-}
-
 func TestHoldsSystem(t *testing.T) {
 	refused, allowed := []string{"/"}, []string{"/media", t.TempDir()}
 	if runtime.GOOS == "windows" {
 		t.Setenv("SystemDrive", "C:")
-		refused, allowed = []string{`C:\`, `c:\`}, []string{`A:\`, `C:\Videos`, `\\nas\tv\`, t.TempDir()}
+		refused, allowed = []string{`C:\`, `c:\`, `\\?\C:\`}, []string{`A:\`, `C:\Videos`, `\\nas\tv\`, t.TempDir()}
 	}
 	for _, dir := range refused {
 		if !holdsSystem(dir) {
@@ -295,15 +275,41 @@ func TestHoldsSystem(t *testing.T) {
 	}
 }
 
-// E: of a user's PC, December 2026: "openat Recovery: Access is denied." stopped the helper.
+// Drives of a user's PC, December 2026: the helper stopped on "openat Recovery: Access is denied."
 func TestSystemFolder(t *testing.T) {
-	drive := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
-	denied := &fs.PathError{Op: "openat", Path: "Recovery", Err: fs.ErrPermission}
-	if !systemFolder(drive, "Recovery", denied) {
-		t.Error("a closed folder at the top of a drive fails the scan")
+	denied := &fs.PathError{Op: "openat", Path: "x", Err: fs.ErrPermission}
+	if systemFolder(t.TempDir(), "System Volume Information", denied) || systemFolder("/", "Recovery", denied) {
+		t.Error("skipped outside the top of a Windows drive")
 	}
-	if systemFolder(drive, ".", denied) || systemFolder(drive, "Airwolf/Season 1", denied) ||
-		systemFolder(t.TempDir(), "Airwolf", denied) || systemFolder(drive, "Airwolf", fs.ErrNotExist) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	for _, name := range []string{"System Volume Information", "$Recycle.Bin", "Recovery"} {
+		if !systemFolder(`E:\`, name, denied) {
+			t.Errorf("%s fails the scan", name)
+		}
+	}
+	if systemFolder(`E:\`, "Recovery", nil) || systemFolder(`E:\`, "Movies", denied) || systemFolder(`E:\`, "Show/$RECYCLE.BIN", denied) {
 		t.Error("a scan that misses videos counts as complete")
+	}
+}
+
+// A drive made of a folder, with the folders Windows adds, scans to its videos.
+func TestDriveRoot(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows drives")
+	}
+	dir := t.TempDir()
+	put(t, dir, "Airwolf/Airwolf S01E01.mkv")
+	put(t, dir, "$Recycle.Bin/S-1-5-21/deleted.mkv")
+	put(t, dir, "System Volume Information/tracking.mkv")
+	if out, err := exec.Command("subst", "Q:", dir).CombinedOutput(); err != nil {
+		t.Skipf("subst: %s", out)
+	}
+	defer exec.Command("subst", "Q:", "/D").Run()
+	l := &library{roots: map[string]string{`Q:\`: "shows"}, token: "test"}
+	request(t, l, "GET", "/v1/list", l.token, "", 200)
+	if c := l.current.Load(); len(c.videos) != 1 {
+		t.Fatalf("got %d videos, want Airwolf only: %+v", len(c.videos), c.videos)
 	}
 }

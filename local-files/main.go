@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -257,11 +258,20 @@ func (l *library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer src.Close()
 	actual, err := src.Stat()
-	if err != nil || !os.SameFile(f.info, actual) || actual.Size() != f.info.Size() || !actual.ModTime().Equal(f.info.ModTime()) {
+	if err != nil || !sameFile(f.info, info, actual) || actual.Size() != f.info.Size() || !actual.ModTime().Equal(f.info.ModTime()) {
 		http.NotFound(w, r)
 		return
 	}
 	http.ServeContent(w, r, f.name, actual.ModTime(), src)
+}
+
+// sameFile reports whether the opened file is the listed one. Windows lists files on exFAT without
+// their ID, so there the file is looked up again; its size and time are compared either way.
+func sameFile(listed, now, opened fs.FileInfo) bool {
+	if runtime.GOOS == "windows" {
+		listed = now
+	}
+	return os.SameFile(listed, opened)
 }
 
 func readToken() (string, error) {

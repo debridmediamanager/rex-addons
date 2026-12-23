@@ -313,3 +313,23 @@ func TestDriveRoot(t *testing.T) {
 		t.Fatalf("got %d videos, want Airwolf only: %+v", len(c.videos), c.videos)
 	}
 }
+
+// A user's exFAT drive, December 2026: Windows lists its files with ID 0 but opens them with a real
+// one, so each file looked replaced and answered 404. Run it on such a drive with REX_LOCAL_TEST_DIR.
+func TestServesListed(t *testing.T) {
+	dir := t.TempDir()
+	if drive := os.Getenv("REX_LOCAL_TEST_DIR"); drive != "" {
+		var err error
+		if dir, err = os.MkdirTemp(drive, "rex-local-files-"); err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+	}
+	put(t, dir, "Wings/Wings S06E14.ts")
+	put(t, dir, "Wings/Wings S06E15.ts")
+	l := &library{roots: map[string]string{dir: "shows"}, token: "test"}
+	request(t, l, "GET", "/v1/list", l.token, "", 200)
+	for _, v := range l.current.Load().videos {
+		request(t, l, "GET", "/v1/file/"+v.ID, l.token, "", 200)
+	}
+}

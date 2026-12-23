@@ -100,10 +100,18 @@ pub fn token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// How far ahead ffprobe may read rather than seek. On Windows FFmpeg cannot tell (its
+/// `tcp_get_window_size` answers ENOSYS, which `http_seek` compares as a huge unsigned size), so
+/// it reads the whole file to reach an index at its end and a probe of a few GB never finishes.
+fn seek_args(windows: bool) -> &'static [&'static str] {
+    if windows { &["-short_seek_size", "65536"] } else { &[] }
+}
+
 /// ffprobe's JSON of `url`: format, streams and chapters. Killed after TIMEOUT.
 pub fn run(bin: &str, url: &str, extra: &[&str]) -> Result<Json, String> {
     let mut child = Command::new(bin)
         .args(["-v", "error", "-rw_timeout", "30000000"])
+        .args(seek_args(cfg!(windows)))
         .args(extra)
         .args(["-print_format", "json", "-show_format", "-show_streams", "-show_chapters", url])
         .stdin(Stdio::null())
@@ -263,6 +271,14 @@ impl Playlists {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A user's 3 GB films, December 2026: ffprobe 8.1.3 on Windows logged "Soft-seeking to offset
+    /// 3100630860 by draining 3100598404 remaining byte(s)" and every probe ran into TIMEOUT.
+    #[test]
+    fn ffprobe_on_windows_seeks_instead_of_reading_the_whole_file() {
+        assert_eq!(seek_args(true), ["-short_seek_size", "65536"]);
+        assert!(seek_args(false).is_empty(), "elsewhere FFmpeg knows, and an older ffprobe has no such option");
+    }
 
     #[test]
     fn playlists_point_back_through_the_relay() {

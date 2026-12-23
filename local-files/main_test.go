@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -272,5 +273,23 @@ func TestDriveRoot(t *testing.T) {
 	request(t, l, "GET", "/v1/list", l.token, "", 200)
 	if c := l.current.Load(); len(c.videos) != 2 {
 		t.Fatalf("got %d videos, want the 2 in Airwolf: %+v", len(c.videos), c.videos)
+	}
+}
+
+func TestHoldsSystem(t *testing.T) {
+	refused, allowed := []string{"/"}, []string{"/media", t.TempDir()}
+	if runtime.GOOS == "windows" {
+		t.Setenv("SystemDrive", "C:")
+		refused, allowed = []string{`C:\`, `c:\`}, []string{`A:\`, `C:\Videos`, `\\nas\tv\`, t.TempDir()}
+	}
+	for _, dir := range refused {
+		if !holdsSystem(dir) {
+			t.Errorf("%s was accepted", dir)
+		}
+	}
+	for _, dir := range allowed {
+		if holdsSystem(dir) {
+			t.Errorf("%s was refused", dir)
+		}
 	}
 }

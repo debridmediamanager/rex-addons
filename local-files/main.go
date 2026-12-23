@@ -279,6 +279,16 @@ func readToken() (string, error) {
 	return token, nil
 }
 
+// holdsSystem reports whether dir is the top of the disk the system runs from, which is no media
+// folder: / anywhere, and on Windows the system drive. Another Windows drive may hold only videos.
+func holdsSystem(dir string) bool {
+	if filepath.Dir(dir) != dir {
+		return false
+	}
+	drive, system := filepath.VolumeName(dir), os.Getenv("SystemDrive")
+	return drive == "" || system == "" || strings.EqualFold(drive, system)
+}
+
 func main() {
 	l := &library{roots: map[string]string{}}
 	showVersion := flag.Bool("version", false, "print the helper version and exit")
@@ -290,7 +300,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			if dir == "" || filepath.Dir(abs) == abs {
+			if dir == "" || holdsSystem(abs) {
 				return fmt.Errorf("choose a media directory")
 			}
 			if _, exists := l.roots[abs]; exists {

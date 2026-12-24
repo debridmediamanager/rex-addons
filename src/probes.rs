@@ -16,10 +16,14 @@ pub struct Probes {
 }
 
 impl Probes {
-    /// The file's probes; none where it is missing or damaged.
+    /// The file's probes. A damaged or unreadable file gives none, and is due to be replaced.
     pub fn read(path: &Path) -> Probes {
-        let by_id = std::fs::read(path).ok().and_then(|file| serde_json::from_slice(&file).ok()).unwrap_or_default();
-        Probes { by_id, changed: false }
+        let file = match std::fs::read(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Probes::default(),
+            file => file.ok(),
+        };
+        let by_id = file.and_then(|file| serde_json::from_slice(&file).ok());
+        Probes { changed: by_id.is_none(), by_id: by_id.unwrap_or_default() }
     }
 
     pub fn get(&self, id: &str) -> Option<Json> {
@@ -109,5 +113,18 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(loaded < file * 3 / 2, "{loaded} bytes read back for a file of {file}");
         assert!(inserted < file * 3 / 2, "{inserted} bytes made for a file of {file}");
+    }
+
+    #[test]
+    fn a_damaged_file_is_replaced_and_a_missing_one_is_not_made() {
+        let path = std::env::temp_dir().join(format!("rex-addons-probes-damaged-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"a": {"format": {}}, "b": {"#).unwrap();
+        let mut damaged = Probes::read(&path);
+        assert!(damaged.get("a").is_none());
+        damaged.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+        std::fs::remove_file(&path).unwrap();
+        Probes::read(&path).save(&path).unwrap();
+        assert!(!path.exists());
     }
 }

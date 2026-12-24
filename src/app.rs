@@ -2317,7 +2317,7 @@ fn save_bookkeeping(app: &App, addon: &mut Addon) {
     write_index(app, addon);
     let _ = write_atomic(&dir.join("held.json"), &serde_json::to_vec(&addon.held_ids).unwrap());
     if let Err(error) = addon.probes.save(&dir.join("probes.json")) {
-        warn(&addon.manifest.id, &format!("probes.json: {error}; the next sync writes it"));
+        warn(&addon.manifest.id, &format!("probes.json was not saved: {error}"));
     }
     let _ = write_atomic(&dir.join("probe_failures.json"), &serde_json::to_vec(&addon.probe_failures).unwrap());
 }

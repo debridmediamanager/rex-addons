@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::addons::{newer, read_json, write_atomic, Manifest, MASK};
 use crate::net;
 use crate::probe::{self, Prober};
+use crate::probes::Probes;
 use crate::repos::{self, Repo};
 use crate::sandbox::{self, Bridge, Env, Storage};
 
@@ -195,7 +196,7 @@ pub struct Addon {
     /// When the last sync that worked began (`ctx.last_sync`), and the last that sent every title.
     pub since: Option<u64>,
     pub last_full: u64,
-    pub probes: Map<String, Json>,
+    pub probes: Probes,
     /// Items whose probe failed: `{"count", "at"}`, so they wait before the next try.
     pub probe_failures: Map<String, Json>,
     pub syncing: bool,
@@ -873,7 +874,7 @@ impl App {
                 let addon = addons.get_mut(id).ok_or("removed")?;
                 addon.paths.clear();
                 addon.held_ids.clear();
-                addon.probes.clear();
+                addon.probes.retain(|_| false);
                 addon.probe_failures.clear();
                 save_bookkeeping(self, addon);
             }
@@ -982,7 +983,7 @@ impl App {
         if every && part > 0 {
             addon.paths = fresh;
             addon.held_ids = held;
-            addon.probes.retain(|key, _| seen.ids.contains(key));
+            addon.probes.retain(|key| seen.ids.contains(key));
             addon.probe_failures.retain(|key, _| seen.ids.contains(key));
         }
         if every {
@@ -1052,7 +1053,7 @@ impl App {
             let mut addons = self.addons.lock().unwrap();
             let addon = addons.get_mut(id).ok_or("removed")?;
             for item in items.iter_mut() {
-                if let Some(probe) = item.get("media_info").filter(|m| m.is_object()).or_else(|| addon.probes.get(&id_of(item))).cloned() {
+                if let Some(probe) = item.get("media_info").filter(|m| m.is_object()).cloned().or_else(|| addon.probes.get(&id_of(item))) {
                     attach(item, probe);
                 }
             }
@@ -1112,12 +1113,17 @@ impl App {
                 let item = &mut items[at];
                 match result {
                     Ok(probe) => {
-                        attach(item, probe.clone());
-                        if let Some(addon) = self.addons.lock().unwrap().get_mut(id) {
+                        let mut addons = self.addons.lock().unwrap();
+                        let mut addon = addons.get_mut(id);
+                        if let Some(addon) = &mut addon {
                             addon.probe_failures.remove(&id_of(item));
-                            addon.probes.insert(id_of(item), probe);
+                            addon.probes.insert(id_of(item), &probe);
+                        }
+                        attach(item, probe);
+                        if let Some(addon) = addon {
                             addon.paths.insert(path_of(item), id_of(item));
                         }
+                        drop(addons);
                         batch.push(Json::Object(item.clone()));
                     }
                     Err(error) => {
@@ -2219,7 +2225,7 @@ fn load(path: &Path) -> Result<Addon, String> {
         unfinished: false,
         since: state["since"].as_u64(),
         last_full: state["last_full"].as_u64().unwrap_or(0),
-        probes: object("probes.json"),
+        probes: Probes::read(&path.join("probes.json")),
         probe_failures: object("probe_failures.json"),
         syncing: false,
         force: false,
@@ -2306,11 +2312,13 @@ fn write_index(app: &App, addon: &Addon) {
 }
 
 /// What a sync changed of the host's own bookkeeping, written once when it ends.
-fn save_bookkeeping(app: &App, addon: &Addon) {
+fn save_bookkeeping(app: &App, addon: &mut Addon) {
     let dir = dir(app, &addon.manifest.id);
     write_index(app, addon);
     let _ = write_atomic(&dir.join("held.json"), &serde_json::to_vec(&addon.held_ids).unwrap());
-    let _ = write_atomic(&dir.join("probes.json"), &serde_json::to_vec(&addon.probes).unwrap());
+    if let Err(error) = addon.probes.save(&dir.join("probes.json")) {
+        warn(&addon.manifest.id, &format!("probes.json: {error}; the next sync writes it"));
+    }
     let _ = write_atomic(&dir.join("probe_failures.json"), &serde_json::to_vec(&addon.probe_failures).unwrap());
 }
 
@@ -2947,6 +2955,65 @@ mod sync_tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         panic!("the caller's probe stayed held after its dependency became available");
+    }
+
+    /// A library of 36,000 episodes has a 151 MB probes.json, and every sync wrote it again though
+    /// nothing in it had changed (a sponsor's PC, 2026-12-24). A deleted file shows a write that a
+    /// file time might not.
+    #[test]
+    fn a_sync_writes_the_probes_only_when_they_changed() {
+        let (rex, _) = stub_rex();
+        let data = std::env::temp_dir().join(format!("rex-addons-probes-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let ffprobe = data.join("ffprobe");
+        std::fs::write(&ffprobe, "#!/bin/sh\necho '{\"format\": {}, \"streams\": [{\"codec_type\": \"video\"}]}'\n").unwrap();
+        std::fs::set_permissions(&ffprobe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let start = |rex: &str| App::new(data.clone(), rex.into(), "127.0.0.1:9".parse().unwrap(), Some(ffprobe.display().to_string()), None);
+        let app = start(&rex);
+        let source = "export default { items(ctx) { return ctx.config.ids.map(id => ({id, path: `films/${id}.mp4`})); }, open() {} };";
+        let manifest = json!({"id": "kept", "name": "Kept", "version": "1.0.0",
+            "config": [{"key": "ids", "label": "Ids", "type": "list", "default": ["a", "b"]}]});
+        app.install(&manifest, source, None).unwrap();
+        let file = dir(&app, "kept").join("probes.json");
+        let saved = || read_json(&file).map(|saved| saved.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>());
+        let ids = |ids: &[&str]| Some(ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>());
+        let sync = |app: &Arc<App>, force: bool| {
+            assert!(app.start_sync("kept", force, "manual"));
+            wait_idle(app, "kept")
+        };
+        let list = |app: &Arc<App>, ids: Json| app.addons.lock().unwrap().get_mut("kept").unwrap().config.insert("ids".into(), ids);
+
+        sync(&app, true);
+        assert_eq!(saved(), ids(&["a", "b"]));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(sync(&app, true)["error"], Json::Null);
+        assert_eq!(saved(), None, "an unchanged sync wrote probes.json");
+
+        // A new title's probe is written, and kept by a sync that rex then refused.
+        list(&app, json!(["a", "b", "c"]));
+        assert_eq!(sync(&app, false)["error_kind"], "would_remove");
+        assert_eq!(saved(), ids(&["a", "b", "c"]));
+        // One that left goes from the file too.
+        list(&app, json!(["a", "b"]));
+        sync(&app, true);
+        assert_eq!(saved(), ids(&["a", "b"]));
+
+        // A restart reads them back, without probing again or writing them.
+        std::fs::write(&ffprobe, "#!/bin/sh\nexit 1\n").unwrap();
+        let app = start(&rex);
+        std::fs::remove_file(&file).unwrap();
+        let status = sync(&app, true);
+        assert_eq!((status["held"].clone(), saved()), (json!(0), None));
+
+        // A write that failed is still due at the next sync.
+        list(&app, json!(["a"]));
+        std::fs::create_dir(&file).unwrap();
+        sync(&app, true);
+        std::fs::remove_dir(&file).unwrap();
+        sync(&app, true);
+        assert_eq!(saved(), ids(&["a"]));
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

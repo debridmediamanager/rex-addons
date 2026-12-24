@@ -22,6 +22,7 @@ mod peertube_podcasts_tests;
 mod platforms;
 mod posters;
 mod probe;
+mod probes;
 mod repos;
 #[cfg(test)]
 mod retired_tests;
